@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>G1 Studio Móvil — 576×136</title>
+  <style>
+    :root {
+      --bg: #0c0f14;
+      --panel: #151a24;
+      --ink: #e8eef8;
+      --muted: #8b9bb4;
+      --accent: #38e89a;
+      --border: #263042;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--ink); padding: 12px; }
+    .app { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; display: grid; gap: 10px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, input, textarea, select {
+      background: #0d1118; color: var(--ink); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; font-size: 14px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--accent); color: #06130d; border: none; flex: 1; min-width: 140px; }
+    button.active { outline: 2px solid var(--accent); }
+    .canvas-wrap {
+      background: #05070a; border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px;
+    }
+    canvas#hud {
+      display: block; width: 100%; height: auto; aspect-ratio: 576 / 136;
+      image-rendering: pixelated; background: #000; touch-action: none;
+    }
+    textarea { width: 100%; min-height: 84px; font-family: ui-monospace, monospace; }
+    .status { font-size: 13px; color: var(--muted); }
+    .log {
+      font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted);
+      background: #090c11; padding: 10px; border-radius: 8px;
+      max-height: 150px; overflow: auto; white-space: pre-wrap;
+    }
+    details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <div class="row">
+        <strong>G1 Studio Móvil</strong>
+        <span id="status" class="status">BLE: IZQ -- | DER --</span>
+      </div>
+      <div class="row">
+        <button id="btnLeft">Conectar Izq</button>
+        <button id="btnRight">Conectar Der</button>
+        <button id="btnSend" class="primary">Enviar a G1</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <button id="toolDraw" class="active">Lápiz</button>
+        <button id="toolErase">Borrador</button>
+        <button id="btnInvert">Invertir</button>
+        <button id="btnClear">Limpiar</button>
+        <label class="status">Grosor <input id="brushSize" type="number" min="1" max="12" value="3" style="width:62px" /></label>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="hud" width="576" height="136"></canvas>
+      </div>
+      <div class="row">
+        <select id="sendMode">
+          <option value="bmp">Bitmap 1-bit (0x15)</option>
+          <option value="text">Texto (0x4E)</option>
+        </select>
+        <label class="status"><input id="chkHeartbeat" type="checkbox" checked /> Heartbeat 0x25</label>
+        <button id="btnExportBmp">Bajar BMP</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <textarea id="txtInput">RUTA OK
+TEMP 24 C
+LISTO</textarea>
+      <div class="row">
+        <button id="btnRenderText">Volcar texto al lienzo</button>
+        <input id="imgUpload" type="file" accept="image/*" style="max-width:220px" />
+      </div>
+      <details>
+        <summary>UUIDs BLE (ajustar si el firmware difiere)</summary>
+        <div class="row" style="margin-top:8px">
+          <input id="uuidService" type="text" value="6e400001-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+          <input id="uuidTx" type="text" value="6e400002-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+          <input id="uuidRx" type="text" value="6e400003-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <script>
+    const W = 576, H = 136;
+    const canvas = document.getElementById("hud");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const logEl = document.getElementById("log");
+    const statusEl = document.getElementById("status");
+
+    const state = {
+      tool: "draw",
+      drawing: false,
+      last: null,
+      left: { device: null, tx: null, seq: 0 },
+      right: { device: null, tx: null, seq: 0 },
+      hbTimer: null
+    };
+
+    const log = (m) => {
+      const t = new Date().toLocaleTimeString();
+      logEl.textContent += `[${t}] ${m}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    const clearCanvas = () => { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); };
+    clearCanvas();
+
+    function coords(e) {
+      const r = canvas.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - r.left) / r.width) * W);
+      const y = Math.floor(((e.clientY - r.top) / r.height) * H);
+      return { x: Math.max(0, Math.min(W - 1, x)), y: Math.max(0, Math.min(H - 1, y)) };
+    }
+
+    function seg(a, b) {
+      ctx.strokeStyle = state.tool === "erase" ? "#000" : "#38e89a";
+      ctx.lineWidth = Number(document.getElementById("brushSize").value) || 2;
+      ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      state.drawing = true;
+      state.last = coords(e);
+      seg(state.last, state.last);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!state.drawing) return;
+      const p = coords(e);
+      seg(state.last, p);
+      state.last = p;
+    });
+    canvas.addEventListener("pointerup", () => { state.drawing = false; state.last = null; });
+
+    document.getElementById("toolDraw").onclick = () => {
+      state.tool = "draw";
+      toolDraw.classList.add("active"); toolErase.classList.remove("active");
+    };
+    document.getElementById("toolErase").onclick = () => {
+      state.tool = "erase";
+      toolErase.classList.add("active"); toolDraw.classList.remove("active");
+    };
+    document.getElementById("btnClear").onclick = () => { clearCanvas(); log("Lienzo limpio."); };
+    document.getElementById("btnInvert").onclick = () => {
+      const img = ctx.getImageData(0, 0, W, H), d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const on = (d[i] + d[i+1] + d[i+2]) <= 180;
+        d[i] = on ? 56 : 0; d[i+1] = on ? 232 : 0; d[i+2] = on ? 154 : 0;
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    document.getElementById("btnRenderText").onclick = () => {
+      clearCanvas();
+      const lines = txtInput.value.split("\n").slice(0, 4);
+      ctx.fillStyle = "#38e89a";
+      ctx.font = "bold 24px monospace";
+      lines.forEach((l, i) => ctx.fillText(l.slice(0, 36), 16, 36 + i * 28));
+      log("Texto volcado al lienzo.");
+    };
+    document.getElementById("imgUpload").addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        clearCanvas(); ctx.drawImage(img, 0, 0, W, H);
+        const data = ctx.getImageData(0, 0, W, H), d = data.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const on = (0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]) >= 128;
+          d[i] = on ? 56 : 0; d[i+1] = on ? 232 : 0; d[i+2] = on ? 154 : 0;
+        }
+        ctx.putImageData(data, 0, 0);
+        log(`Imagen cargada: ${f.name}`);
+      };
+      img.src = URL.createObjectURL(f);
+    });
+
+    function buildBmp1Bit() {
+      const { data } = ctx.getImageData(0, 0, W, H);
+      const rowBytes = W / 8;
+      const packed = new Uint8Array(rowBytes * H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          if ((data[i] + data[i+1] + data[i+2]) > 90) packed[y * rowBytes + (x >> 3)] |= (0x80 >> (x & 7));
+        }
+      }
+      const stride = Math.ceil(rowBytes / 4) * 4;
+      const offset = 62, size = offset + stride * H;
+      const buf = new ArrayBuffer(size), dv = new DataView(buf), u8 = new Uint8Array(buf);
+      u8[0] = 0x42; u8[1] = 0x4D;
+      dv.setUint32(2, size, true); dv.setUint32(10, offset, true);
+      dv.setUint32(14, 40, true); dv.setInt32(18, W, true); dv.setInt32(22, H, true);
+      dv.setUint16(26, 1, true); dv.setUint16(28, 1, true); dv.setUint32(34, stride * H, true);
+      dv.setUint32(58, 0xFFFFFF, true);
+      for (let y = 0; y < H; y++) u8.set(packed.subarray((H - 1 - y) * rowBytes, (H - y) * rowBytes), offset + y * stride);
+      return new Blob([buf], { type: "image/bmp" });
+    }
+
+    btnExportBmp.onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(buildBmp1Bit());
+      a.download = "g1_576x136_1bit.bmp";
+      a.click();
+      log("BMP descargado.");
+    };
+
+    function updateStatus() {
+      statusEl.textContent = `BLE: IZQ ${state.left.tx ? "OK" : "--"} | DER ${state.right.tx ? "OK" : "--"}`;
+    }
+
+    async function connectSide(side) {
+      if (!navigator.bluetooth) return log("Este navegador no soporta Web Bluetooth.");
+      const svc = uuidService.value.trim().toLowerCase();
+      const txU = uuidTx.value.trim().toLowerCase();
+      const rxU = uuidRx.value.trim().toLowerCase();
+      const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [svc] });
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(svc);
+      const tx = await service.getCharacteristic(txU);
+      try {
+        const rx = await service.getCharacteristic(rxU);
+        await rx.startNotifications();
+        rx.addEventListener("characteristicvaluechanged", (ev) => {
+          const hex = Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ");
+          log(`RX ${side}: ${hex}`);
+        });
+      } catch (_) { log(`Sin notificación RX en ${side}.`); }
+      state[side] = { device, tx, seq: 0 };
+      device.addEventListener("gattserverdisconnected", () => { state[side].tx = null; updateStatus(); log(`Desconectado ${side}.`); });
+      updateStatus();
+      log(`Conectado ${side}: ${device.name || device.id}`);
+      if (!state.hbTimer) {
+        state.hbTimer = setInterval(async () => {
+          if (!chkHeartbeat.checked) return;
+          for (const s of ["left", "right"]) {
+            if (state[s].tx) {
+              const hb = new Uint8Array([0x25, state[s].seq++ & 0xff]);
+              await writeBytes(s, hb);
+            }
+          }
+        }, 28000);
+      }
+    }
+
+    async function writeBytes(side, bytes) {
+      const tx = state[side]?.tx;
+      if (!tx) return;
+      for (let i = 0; i < bytes.length; i += 180) {
+        const part = bytes.slice(i, i + 180);
+        if (tx.writeValueWithoutResponse) await tx.writeValueWithoutResponse(part);
+        else await tx.writeValue(part);
+      }
+    }
+
+    btnLeft.onclick = () => connectSide("left").catch(e => log("Error IZQ: " + e.message));
+    btnRight.onclick = () => connectSide("right").catch(e => log("Error DER: " + e.message));
+
+    btnSend.onclick = async () => {
+      try {
+        if (sendMode.value === "text") {
+          const enc = new TextEncoder().encode(txtInput.value.slice(0, 120));
+          const pkt = new Uint8Array(4 + enc.length);
+          pkt[0] = 0x4e; pkt[1] = state.left.seq++ & 0xff; pkt[2] = 1; pkt[3] = 0;
+          pkt.set(enc, 4);
+          await writeBytes("left", pkt);
+          await writeBytes("right", pkt);
+          log(`Enviado 0x4E (${pkt.length} bytes).`);
+        } else {
+          const buf = new Uint8Array(await buildBmp1Bit().arrayBuffer());
+          const pkt = new Uint8Array(4 + buf.length);
+          pkt[0] = 0x15; pkt[1] = 0x00; pkt[2] = (buf.length >> 8) & 0xff; pkt[3] = buf.length & 0xff;
+          pkt.set(buf, 4);
+          await writeBytes("left", pkt);
+          await writeBytes("right", pkt);
+          log(`Enviado BMP 0x15 (${buf.length} bytes).`);
+        }
+      } catch (e) { log("Error envío: " + e.message); }
+    };
+  </script>
+</body>
+</html>
