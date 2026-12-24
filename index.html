@@ -19,12 +19,13 @@
       border-radius: 8px; padding: 8px 10px; font-size: 13px;
     }
     button { cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary { background: var(--accent); color: #06130d; border: none; flex: 1; }
     .muted { color: var(--muted); font-size: 12px; }
     .log {
       font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
       background: #090c11; border-radius: 8px; padding: 8px;
-      height: 240px; overflow: auto; white-space: pre-wrap;
+      height: 260px; overflow: auto; white-space: pre-wrap;
     }
     details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   </style>
@@ -43,7 +44,7 @@
       </div>
       <div class="row">
         <input id="txtMsg" type="text" value="Prueba" style="flex:1; min-width:140px" />
-        <button id="btnSend" class="primary">Enviar "Prueba"</button>
+        <button id="btnSend" class="primary">Enviar</button>
       </div>
       <div class="row">
         <select id="hdrPreset" style="flex:1">
@@ -51,7 +52,9 @@
           <option value="71,0">Hdr [4E, seq, 71, 00]</option>
           <option value="0,1">Hdr [4E, seq, 00, 01]</option>
           <option value="1,1">Hdr [4E, seq, 01, 01]</option>
-          <option value="show">Hdr [4E, seq, 01, 00] + show</option>
+          <option value="charA">Texto corto "A" [4E, seq, 01, 00]</option>
+          <option value="empty">Vacío [4E, seq, 01, 00]</option>
+          <option value="rawHex">Raw hex (usa el campo texto)</option>
         </select>
         <label class="muted"><input id="chkHb" type="checkbox" /> HB 0x25</label>
       </div>
@@ -71,23 +74,35 @@
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const logEl = document.getElementById("log");
     const statusEl = document.getElementById("status");
+    const btnLeft = document.getElementById("btnLeft");
+    const btnRight = document.getElementById("btnRight");
+    const btnSend = document.getElementById("btnSend");
+    const btnClearLog = document.getElementById("btnClearLog");
+    const txtMsg = document.getElementById("txtMsg");
+    const hdrPreset = document.getElementById("hdrPreset");
+    const chkHb = document.getElementById("chkHb");
+    const uuidSvc = document.getElementById("uuidSvc");
+    const uuidTx = document.getElementById("uuidTx");
+    const uuidRx = document.getElementById("uuidRx");
 
     const state = {
-      left:  { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
-      right: { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
+      left:  { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false, cooldownUntil: 0 },
+      right: { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false, cooldownUntil: 0 },
       hbTimer: null,
-      lastLog: { text: "", time: 0, count: 0, lineStart: 0 }
+      lastLog: { text: "", time: 0, count: 0 }
     };
 
     function log(msg) {
       const now = Date.now();
       const t = new Date(now).toLocaleTimeString();
-      if (msg === state.lastLog.text && now - state.lastLog.time < 1200) {
+      const lines = logEl.textContent ? logEl.textContent.split("\n") : [];
+      if (lines[lines.length - 1] === "") lines.pop();
+
+      if (msg === state.lastLog.text && now - state.lastLog.time < 1200 && lines.length > 0) {
         state.lastLog.count += 1;
         state.lastLog.time = now;
-        const lines = logEl.textContent.split("\n");
-        lines[lines.length - 2] = `[${t}] ${msg} (×${state.lastLog.count})`;
-        logEl.textContent = lines.join("\n");
+        lines[lines.length - 1] = `[${t}] ${msg} (×${state.lastLog.count})`;
+        logEl.textContent = lines.join("\n") + "\n";
       } else {
         state.lastLog = { text: msg, time: now, count: 1 };
         logEl.textContent += `[${t}] ${msg}\n`;
@@ -105,14 +120,36 @@
       return s.queue;
     }
 
+    function parseHexInput(str) {
+      const clean = str.replace(/[^0-9a-fA-F]/g, " ").trim().split(/\s+/).filter(Boolean);
+      if (!clean.length) throw new Error("Hex vacío");
+      return new Uint8Array(clean.map((h) => {
+        const v = parseInt(h, 16);
+        if (Number.isNaN(v) || v < 0 || v > 255) throw new Error(`Byte inválido: ${h}`);
+        return v;
+      }));
+    }
+
+    async function setCooldown(side, ms = 5000) {
+      const btn = side === "left" ? btnLeft : btnRight;
+      state[side].cooldownUntil = Date.now() + ms;
+      btn.disabled = true;
+      log(`Enfriamiento ${side} (${Math.round(ms / 1000)}s) para liberar GATT`);
+      await sleep(ms);
+      btn.disabled = false;
+    }
+
     async function connectGattRetry(device, svc, txU, rxU, side) {
       let lastErr;
       for (let i = 1; i <= 3; i++) {
         try {
-          if (device.gatt.connected) { device.gatt.disconnect(); await sleep(250); }
+          if (device.gatt.connected) {
+            device.gatt.disconnect();
+            await sleep(400);
+          }
           log(`GATT ${side} (${i}/3)...`);
           const server = await device.gatt.connect();
-          await sleep(300);
+          await sleep(350);
           const service = await server.getPrimaryService(svc);
           const tx = await service.getCharacteristic(txU);
           try {
@@ -128,7 +165,7 @@
         } catch (err) {
           lastErr = err;
           log(`Reintento ${side}: ${err.message}`);
-          await sleep(700 * i);
+          await sleep(900 * i);
         }
       }
       throw lastErr;
@@ -136,6 +173,8 @@
 
     async function connectSide(side) {
       if (!navigator.bluetooth) return log("Sin Web Bluetooth");
+      if (Date.now() < state[side].cooldownUntil) return log(`Espera enfriamiento en ${side}`);
+
       const other = side === "left" ? state.right.device : state.left.device;
       const svc = uuidSvc.value.trim().toLowerCase();
       const txU = uuidTx.value.trim().toLowerCase();
@@ -153,19 +192,26 @@
         log(`Aviso: ${device.name} no trae ${expected}`);
       }
 
-      const tx = await enqueue(side, () => connectGattRetry(device, svc, txU, rxU, side));
-      state[side].device = device;
-      state[side].tx = tx;
-      state[side].seq = 0;
+      try {
+        const tx = await enqueue(side, () => connectGattRetry(device, svc, txU, rxU, side));
+        state[side].device = device;
+        state[side].tx = tx;
+        state[side].seq = 0;
 
-      device.addEventListener("gattserverdisconnected", () => {
+        device.addEventListener("gattserverdisconnected", () => {
+          state[side].tx = null;
+          updateStatus();
+          log(`Desconectado ${side}`);
+        });
+
+        updateStatus();
+        log(`OK ${side}: ${device.name || device.id}`);
+      } catch (err) {
         state[side].tx = null;
         updateStatus();
-        log(`Desconectado ${side}`);
-      });
-
-      updateStatus();
-      log(`OK ${side}: ${device.name || device.id}`);
+        setCooldown(side, 5000);
+        throw err;
+      }
 
       if (!state.hbTimer) {
         state.hbTimer = setInterval(async () => {
@@ -195,26 +241,28 @@
       });
     }
 
-    async function send0x4E(side, text, preset) {
+    async function sendPreset(side, text, preset) {
       const seq = state[side].seq++ & 0xff;
-      const enc = new TextEncoder().encode((text || "Prueba").slice(0, 120));
-      let b2 = 1, b3 = 0, addShow = false;
+      if (preset === "rawHex") {
+        const raw = parseHexInput(text);
+        await writeRaw(side, raw);
+        log(`TX RAW ${side} (${raw.length}B)`);
+        return;
+      }
+
+      let b2 = 1, b3 = 0, payloadText = text || "Prueba";
       if (preset === "71,0") { b2 = 0x71; b3 = 0x00; }
       else if (preset === "0,1") { b2 = 0x00; b3 = 0x01; }
       else if (preset === "1,1") { b2 = 0x01; b3 = 0x01; }
-      else if (preset === "show") { b2 = 0x01; b3 = 0x00; addShow = true; }
+      else if (preset === "charA") { b2 = 0x01; b3 = 0x00; payloadText = "A"; }
+      else if (preset === "empty") { b2 = 0x01; b3 = 0x00; payloadText = ""; }
 
+      const enc = new TextEncoder().encode(payloadText.slice(0, 120));
       const pkt = new Uint8Array(4 + enc.length);
       pkt[0] = 0x4e; pkt[1] = seq; pkt[2] = b2; pkt[3] = b3;
       pkt.set(enc, 4);
       await writeRaw(side, pkt);
-      log(`TX 0x4E ${side} seq=${seq} [${b2.toString(16)},${b3.toString(16)}] (${pkt.length}B)`);
-
-      if (addShow) {
-        await sleep(80);
-        await writeRaw(side, new Uint8Array([0x4e, (seq + 1) & 0xff, 0x02, 0x00]));
-        log(`TX 0x4E show ${side}`);
-      }
+      log(`TX 0x4E ${side} seq=${seq} [${b2.toString(16)},${b3.toString(16)}] "${payloadText}" (${pkt.length}B)`);
     }
 
     btnLeft.onclick = () => connectSide("left").catch((e) => log("Err IZQ: " + e.message));
@@ -226,8 +274,8 @@
         const sides = ["left", "right"].filter((s) => state[s].tx);
         if (!sides.length) return log("Conecta IZQ o DER primero");
         for (const s of sides) {
-          await send0x4E(s, txtMsg.value, hdrPreset.value);
-          await sleep(80);
+          await sendPreset(s, txtMsg.value, hdrPreset.value);
+          await sleep(120);
         }
       } catch (e) { log("Err envío: " + e.message); }
     };
