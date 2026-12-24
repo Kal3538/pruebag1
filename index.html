@@ -3,248 +3,103 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>G1 Studio Móvil — 576×136</title>
+  <title>G1 0x4E Lab</title>
   <style>
     :root {
-      --bg: #0c0f14;
-      --panel: #151a24;
-      --ink: #e8eef8;
-      --muted: #8b9bb4;
-      --accent: #38e89a;
-      --border: #263042;
+      --bg: #0c0f14; --panel: #151a24; --ink: #e8eef8;
+      --muted: #8b9bb4; --accent: #38e89a; --border: #263042;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--ink); padding: 12px; }
-    .app { max-width: 720px; margin: 0 auto; display: grid; gap: 12px; }
-    .card {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 12px; padding: 12px; display: grid; gap: 10px;
-    }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    button, input, textarea, select {
+    body { margin: 0; background: var(--bg); color: var(--ink); padding: 10px; }
+    .wrap { max-width: 520px; margin: 0 auto; display: grid; gap: 8px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    button, input, select {
       background: #0d1118; color: var(--ink); border: 1px solid var(--border);
-      border-radius: 8px; padding: 9px 12px; font-size: 14px;
+      border-radius: 8px; padding: 8px 10px; font-size: 13px;
     }
     button { cursor: pointer; font-weight: 600; }
-    button.primary { background: var(--accent); color: #06130d; border: none; flex: 1; min-width: 140px; }
-    button.active { outline: 2px solid var(--accent); }
-    .canvas-wrap {
-      background: #05070a; border: 1px solid var(--border);
-      border-radius: 8px; padding: 6px;
-    }
-    canvas#hud {
-      display: block; width: 100%; height: auto; aspect-ratio: 576 / 136;
-      image-rendering: pixelated; background: #000; touch-action: none;
-    }
-    textarea { width: 100%; min-height: 84px; font-family: ui-monospace, monospace; }
-    .status { font-size: 13px; color: var(--muted); }
+    button.primary { background: var(--accent); color: #06130d; border: none; flex: 1; }
+    .muted { color: var(--muted); font-size: 12px; }
     .log {
-      font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted);
-      background: #090c11; padding: 10px; border-radius: 8px;
-      max-height: 170px; overflow: auto; white-space: pre-wrap;
+      font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
+      background: #090c11; border-radius: 8px; padding: 8px;
+      height: 240px; overflow: auto; white-space: pre-wrap;
     }
-    details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
-  <div class="app">
+  <div class="wrap">
     <div class="card">
-      <div class="row">
-        <strong>G1 Studio Móvil</strong>
-        <span id="status" class="status">BLE: IZQ -- | DER --</span>
+      <div class="row" style="justify-content:space-between">
+        <strong>G1 0x4E Lab</strong>
+        <span id="status" class="muted">IZQ -- | DER --</span>
       </div>
       <div class="row">
         <button id="btnLeft">Conectar Izq</button>
         <button id="btnRight">Conectar Der</button>
-        <button id="btnSend" class="primary">Enviar a G1</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="row">
-        <button id="toolDraw" class="active">Lápiz</button>
-        <button id="toolErase">Borrador</button>
-        <button id="btnInvert">Invertir</button>
-        <button id="btnClear">Limpiar</button>
-        <label class="status">Grosor <input id="brushSize" type="number" min="1" max="12" value="3" style="width:62px" /></label>
-      </div>
-      <div class="canvas-wrap">
-        <canvas id="hud" width="576" height="136"></canvas>
+        <button id="btnClearLog">Limpiar log</button>
       </div>
       <div class="row">
-        <select id="sendMode">
-          <option value="bmp">Bitmap 1-bit (0x15)</option>
-          <option value="text">Texto (0x4E)</option>
+        <input id="txtMsg" type="text" value="Prueba" style="flex:1; min-width:140px" />
+        <button id="btnSend" class="primary">Enviar "Prueba"</button>
+      </div>
+      <div class="row">
+        <select id="hdrPreset" style="flex:1">
+          <option value="1,0">Hdr [4E, seq, 01, 00]</option>
+          <option value="71,0">Hdr [4E, seq, 71, 00]</option>
+          <option value="0,1">Hdr [4E, seq, 00, 01]</option>
+          <option value="1,1">Hdr [4E, seq, 01, 01]</option>
+          <option value="show">Hdr [4E, seq, 01, 00] + show</option>
         </select>
-        <label class="status"><input id="chkHeartbeat" type="checkbox" /> Heartbeat 0x25</label>
-        <button id="btnExportBmp">Bajar BMP</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <textarea id="txtInput">RUTA OK
-TEMP 24 C
-LISTO</textarea>
-      <div class="row">
-        <button id="btnRenderText">Volcar texto al lienzo</button>
-        <input id="imgUpload" type="file" accept="image/*" style="max-width:220px" />
+        <label class="muted"><input id="chkHb" type="checkbox" /> HB 0x25</label>
       </div>
       <details>
-        <summary>UUIDs BLE (ajustar si el firmware difiere)</summary>
-        <div class="row" style="margin-top:8px">
-          <input id="uuidService" type="text" value="6e400001-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
-          <input id="uuidTx" type="text" value="6e400002-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
-          <input id="uuidRx" type="text" value="6e400003-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+        <summary>UUIDs BLE</summary>
+        <div class="row" style="margin-top:6px">
+          <input id="uuidSvc" type="text" value="6e400001-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+          <input id="uuidTx"  type="text" value="6e400002-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
+          <input id="uuidRx"  type="text" value="6e400003-b5a3-f393-e0a9-e50e24dcca9e" style="width:100%" />
         </div>
       </details>
     </div>
-
-    <div class="card">
-      <div id="log" class="log"></div>
-    </div>
+    <div id="log" class="log"></div>
   </div>
 
   <script>
-    const W = 576, H = 136;
-    const canvas = document.getElementById("hud");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const logEl = document.getElementById("log");
     const statusEl = document.getElementById("status");
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const state = {
-      tool: "draw",
-      drawing: false,
-      last: null,
       left:  { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
       right: { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
-      hbTimer: null
+      hbTimer: null,
+      lastLog: { text: "", time: 0, count: 0, lineStart: 0 }
     };
 
-    const log = (m) => {
-      const t = new Date().toLocaleTimeString();
-      logEl.textContent += `[${t}] ${m}\n`;
+    function log(msg) {
+      const now = Date.now();
+      const t = new Date(now).toLocaleTimeString();
+      if (msg === state.lastLog.text && now - state.lastLog.time < 1200) {
+        state.lastLog.count += 1;
+        state.lastLog.time = now;
+        const lines = logEl.textContent.split("\n");
+        lines[lines.length - 2] = `[${t}] ${msg} (×${state.lastLog.count})`;
+        logEl.textContent = lines.join("\n");
+      } else {
+        state.lastLog = { text: msg, time: now, count: 1 };
+        logEl.textContent += `[${t}] ${msg}\n`;
+      }
       logEl.scrollTop = logEl.scrollHeight;
-    };
-
-    const clearCanvas = () => { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); };
-    clearCanvas();
-
-    function coords(e) {
-      const r = canvas.getBoundingClientRect();
-      const x = Math.floor(((e.clientX - r.left) / r.width) * W);
-      const y = Math.floor(((e.clientY - r.top) / r.height) * H);
-      return { x: Math.max(0, Math.min(W - 1, x)), y: Math.max(0, Math.min(H - 1, y)) };
     }
-
-    function seg(a, b) {
-      ctx.strokeStyle = state.tool === "erase" ? "#000" : "#38e89a";
-      ctx.lineWidth = Number(document.getElementById("brushSize").value) || 2;
-      ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-
-    canvas.addEventListener("pointerdown", (e) => {
-      canvas.setPointerCapture(e.pointerId);
-      state.drawing = true;
-      state.last = coords(e);
-      seg(state.last, state.last);
-    });
-    canvas.addEventListener("pointermove", (e) => {
-      if (!state.drawing) return;
-      const p = coords(e);
-      seg(state.last, p);
-      state.last = p;
-    });
-    canvas.addEventListener("pointerup", () => { state.drawing = false; state.last = null; });
-
-    document.getElementById("toolDraw").onclick = () => {
-      state.tool = "draw";
-      toolDraw.classList.add("active"); toolErase.classList.remove("active");
-    };
-    document.getElementById("toolErase").onclick = () => {
-      state.tool = "erase";
-      toolErase.classList.add("active"); toolDraw.classList.remove("active");
-    };
-    document.getElementById("btnClear").onclick = () => { clearCanvas(); log("Lienzo limpio."); };
-    document.getElementById("btnInvert").onclick = () => {
-      const img = ctx.getImageData(0, 0, W, H), d = img.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const on = (d[i] + d[i+1] + d[i+2]) <= 180;
-        d[i] = on ? 56 : 0; d[i+1] = on ? 232 : 0; d[i+2] = on ? 154 : 0;
-      }
-      ctx.putImageData(img, 0, 0);
-    };
-    document.getElementById("btnRenderText").onclick = () => {
-      clearCanvas();
-      const lines = txtInput.value.split("\n").slice(0, 4);
-      ctx.fillStyle = "#38e89a";
-      ctx.font = "bold 24px monospace";
-      lines.forEach((l, i) => ctx.fillText(l.slice(0, 36), 16, 36 + i * 28));
-      log("Texto volcado al lienzo.");
-    };
-    document.getElementById("imgUpload").addEventListener("change", (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const img = new Image();
-      img.onload = () => {
-        clearCanvas(); ctx.drawImage(img, 0, 0, W, H);
-        const data = ctx.getImageData(0, 0, W, H), d = data.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const on = (0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]) >= 128;
-          d[i] = on ? 56 : 0; d[i+1] = on ? 232 : 0; d[i+2] = on ? 154 : 0;
-        }
-        ctx.putImageData(data, 0, 0);
-        log(`Imagen cargada: ${f.name}`);
-      };
-      img.src = URL.createObjectURL(f);
-    });
-
-    function buildRaw1Bit() {
-      const { data } = ctx.getImageData(0, 0, W, H);
-      const rowBytes = W / 8;
-      const packed = new Uint8Array(rowBytes * H);
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const i = (y * W + x) * 4;
-          if ((data[i] + data[i+1] + data[i+2]) > 90) {
-            packed[y * rowBytes + (x >> 3)] |= (0x80 >> (x & 7));
-          }
-        }
-      }
-      return packed;
-    }
-
-    function buildBmp1Bit() {
-      const packed = buildRaw1Bit();
-      const rowBytes = W / 8;
-      const stride = Math.ceil(rowBytes / 4) * 4;
-      const offset = 62, size = offset + stride * H;
-      const buf = new ArrayBuffer(size), dv = new DataView(buf), u8 = new Uint8Array(buf);
-      u8[0] = 0x42; u8[1] = 0x4D;
-      dv.setUint32(2, size, true); dv.setUint32(10, offset, true);
-      dv.setUint32(14, 40, true); dv.setInt32(18, W, true); dv.setInt32(22, H, true);
-      dv.setUint16(26, 1, true); dv.setUint16(28, 1, true); dv.setUint32(34, stride * H, true);
-      dv.setUint32(58, 0xFFFFFF, true);
-      for (let y = 0; y < H; y++) {
-        u8.set(packed.subarray((H - 1 - y) * rowBytes, (H - y) * rowBytes), offset + y * stride);
-      }
-      return new Blob([buf], { type: "image/bmp" });
-    }
-
-    btnExportBmp.onclick = () => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(buildBmp1Bit());
-      a.download = "g1_576x136_1bit.bmp";
-      a.click();
-      log("BMP descargado.");
-    };
 
     function updateStatus() {
-      statusEl.textContent = `BLE: IZQ ${state.left.tx ? "OK" : "--"} | DER ${state.right.tx ? "OK" : "--"}`;
+      statusEl.textContent = `IZQ ${state.left.tx ? "OK" : "--"} | DER ${state.right.tx ? "OK" : "--"}`;
     }
 
-    function enqueueSide(side, fn) {
+    function enqueue(side, fn) {
       const s = state[side];
       s.queue = s.queue.then(fn, fn);
       return s.queue;
@@ -252,13 +107,10 @@ LISTO</textarea>
 
     async function connectGattRetry(device, svc, txU, rxU, side) {
       let lastErr;
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let i = 1; i <= 3; i++) {
         try {
-          if (device.gatt.connected) {
-            device.gatt.disconnect();
-            await sleep(250);
-          }
-          log(`Conectando GATT ${side} (intento ${attempt}/3)...`);
+          if (device.gatt.connected) { device.gatt.disconnect(); await sleep(250); }
+          log(`GATT ${side} (${i}/3)...`);
           const server = await device.gatt.connect();
           await sleep(300);
           const service = await server.getPrimaryService(svc);
@@ -268,24 +120,24 @@ LISTO</textarea>
             await rx.startNotifications();
             rx.addEventListener("characteristicvaluechanged", (ev) => {
               const hex = Array.from(new Uint8Array(ev.target.value.buffer))
-                .map(b => b.toString(16).padStart(2, "0")).join(" ");
+                .map((b) => b.toString(16).padStart(2, "0")).join(" ");
               log(`RX ${side}: ${hex}`);
             });
-          } catch (_) { log(`Sin notificación RX en ${side}.`); }
+          } catch (_) { log(`Sin RX en ${side}`); }
           return tx;
         } catch (err) {
           lastErr = err;
-          log(`Reintento GATT ${side}: ${err.message}`);
-          await sleep(700 * attempt);
+          log(`Reintento ${side}: ${err.message}`);
+          await sleep(700 * i);
         }
       }
       throw lastErr;
     }
 
     async function connectSide(side) {
-      if (!navigator.bluetooth) return log("Este navegador no soporta Web Bluetooth.");
+      if (!navigator.bluetooth) return log("Sin Web Bluetooth");
       const other = side === "left" ? state.right.device : state.left.device;
-      const svc = uuidService.value.trim().toLowerCase();
+      const svc = uuidSvc.value.trim().toLowerCase();
       const txU = uuidTx.value.trim().toLowerCase();
       const rxU = uuidRx.value.trim().toLowerCase();
 
@@ -293,17 +145,15 @@ LISTO</textarea>
         filters: [{ namePrefix: "Even G1" }],
         optionalServices: [svc]
       });
-
       if (other && device.id === other.id) {
-        throw new Error(`Ese dispositivo (${device.name}) ya está asignado al otro lado.`);
+        throw new Error(`Ya está en el otro lado (${device.name})`);
       }
-
       const expected = side === "left" ? "_L_" : "_R_";
       if (device.name && !device.name.includes(expected)) {
-        log(`Aviso: "${device.name}" no coincide con ${expected}.`);
+        log(`Aviso: ${device.name} no trae ${expected}`);
       }
 
-      const tx = await enqueueSide(side, () => connectGattRetry(device, svc, txU, rxU, side));
+      const tx = await enqueue(side, () => connectGattRetry(device, svc, txU, rxU, side));
       state[side].device = device;
       state[side].tx = tx;
       state[side].seq = 0;
@@ -311,94 +161,75 @@ LISTO</textarea>
       device.addEventListener("gattserverdisconnected", () => {
         state[side].tx = null;
         updateStatus();
-        log(`Desconectado ${side}.`);
+        log(`Desconectado ${side}`);
       });
 
       updateStatus();
-      log(`Conectado ${side}: ${device.name || device.id}`);
+      log(`OK ${side}: ${device.name || device.id}`);
 
       if (!state.hbTimer) {
         state.hbTimer = setInterval(async () => {
-          if (!chkHeartbeat.checked) return;
+          if (!chkHb.checked) return;
           for (const s of ["left", "right"]) {
             if (state[s].tx && !state[s].busy) {
-              const seq = state[s].seq++ & 0xff;
-              await writeBytes(s, new Uint8Array([0x25, seq, 0x00]), 0).catch(() => {});
+              await writeRaw(s, new Uint8Array([0x25, state[s].seq++ & 0xff, 0x00])).catch(() => {});
             }
           }
         }, 28000);
       }
     }
 
-    async function writeBytes(side, bytes, pauseMs = 25) {
+    async function writeRaw(side, bytes) {
       const s = state[side];
       if (!s?.tx || !s.device?.gatt?.connected) return;
-      return enqueueSide(side, async () => {
+      return enqueue(side, async () => {
         s.busy = true;
         try {
           for (let i = 0; i < bytes.length; i += 180) {
             const part = bytes.slice(i, i + 180);
             if (s.tx.writeValueWithoutResponse) await s.tx.writeValueWithoutResponse(part);
             else await s.tx.writeValue(part);
-            if (pauseMs > 0 && i + 180 < bytes.length) await sleep(pauseMs);
+            if (i + 180 < bytes.length) await sleep(25);
           }
-        } finally {
-          s.busy = false;
-        }
+        } finally { s.busy = false; }
       });
     }
 
-    async function sendText0x4E(side, text) {
+    async function send0x4E(side, text, preset) {
       const seq = state[side].seq++ & 0xff;
-      const enc = new TextEncoder().encode((text || "").slice(0, 120));
+      const enc = new TextEncoder().encode((text || "Prueba").slice(0, 120));
+      let b2 = 1, b3 = 0, addShow = false;
+      if (preset === "71,0") { b2 = 0x71; b3 = 0x00; }
+      else if (preset === "0,1") { b2 = 0x00; b3 = 0x01; }
+      else if (preset === "1,1") { b2 = 0x01; b3 = 0x01; }
+      else if (preset === "show") { b2 = 0x01; b3 = 0x00; addShow = true; }
+
       const pkt = new Uint8Array(4 + enc.length);
-      pkt[0] = 0x4e; pkt[1] = seq; pkt[2] = 1; pkt[3] = 0;
+      pkt[0] = 0x4e; pkt[1] = seq; pkt[2] = b2; pkt[3] = b3;
       pkt.set(enc, 4);
-      await writeBytes(side, pkt, 20);
-      return pkt.length;
-    }
+      await writeRaw(side, pkt);
+      log(`TX 0x4E ${side} seq=${seq} [${b2.toString(16)},${b3.toString(16)}] (${pkt.length}B)`);
 
-    async function sendBitmap0x15(side, rawBytes) {
-      const seq = state[side].seq++ & 0xff;
-      const chunkSize = 175;
-      const total = Math.max(1, Math.ceil(rawBytes.length / chunkSize));
-      for (let i = 0; i < total; i++) {
-        const slice = rawBytes.subarray(i * chunkSize, (i + 1) * chunkSize);
-        const frame = new Uint8Array(5 + slice.length);
-        frame[0] = 0x15;
-        frame[1] = seq;
-        frame[2] = (total >> 8) & 0xff;
-        frame[3] = total & 0xff;
-        frame[4] = i & 0xff;
-        frame.set(slice, 5);
-        await writeBytes(side, frame, 30);
+      if (addShow) {
+        await sleep(80);
+        await writeRaw(side, new Uint8Array([0x4e, (seq + 1) & 0xff, 0x02, 0x00]));
+        log(`TX 0x4E show ${side}`);
       }
-      return total;
     }
 
-    btnLeft.onclick = () => connectSide("left").catch(e => log("Error IZQ: " + e.message));
-    btnRight.onclick = () => connectSide("right").catch(e => log("Error DER: " + e.message));
+    btnLeft.onclick = () => connectSide("left").catch((e) => log("Err IZQ: " + e.message));
+    btnRight.onclick = () => connectSide("right").catch((e) => log("Err DER: " + e.message));
+    btnClearLog.onclick = () => { logEl.textContent = ""; state.lastLog.text = ""; };
 
     btnSend.onclick = async () => {
       try {
-        const activeSides = ["left", "right"].filter(s => state[s].tx);
-        if (!activeSides.length) return log("Conecta al menos una patilla primero.");
-
-        if (sendMode.value === "text") {
-          for (const s of activeSides) {
-            const len = await sendText0x4E(s, txtInput.value);
-            log(`Enviado 0x4E a ${s} (${len} bytes).`);
-            await sleep(80);
-          }
-        } else {
-          const raw = buildRaw1Bit();
-          for (const s of activeSides) {
-            const chunks = await sendBitmap0x15(s, raw);
-            log(`Enviado BMP 0x15 a ${s} (${chunks} chunks, ${raw.length} bytes).`);
-            await sleep(120);
-          }
+        const sides = ["left", "right"].filter((s) => state[s].tx);
+        if (!sides.length) return log("Conecta IZQ o DER primero");
+        for (const s of sides) {
+          await send0x4E(s, txtMsg.value, hdrPreset.value);
+          await sleep(80);
         }
-      } catch (e) { log("Error envío: " + e.message); }
+      } catch (e) { log("Err envío: " + e.message); }
     };
   </script>
 </body>
