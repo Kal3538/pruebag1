@@ -41,7 +41,7 @@
     .log {
       font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted);
       background: #090c11; padding: 10px; border-radius: 8px;
-      max-height: 150px; overflow: auto; white-space: pre-wrap;
+      max-height: 170px; overflow: auto; white-space: pre-wrap;
     }
     details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   </style>
@@ -76,7 +76,7 @@
           <option value="bmp">Bitmap 1-bit (0x15)</option>
           <option value="text">Texto (0x4E)</option>
         </select>
-        <label class="status"><input id="chkHeartbeat" type="checkbox" checked /> Heartbeat 0x25</label>
+        <label class="status"><input id="chkHeartbeat" type="checkbox" /> Heartbeat 0x25</label>
         <button id="btnExportBmp">Bajar BMP</button>
       </div>
     </div>
@@ -110,13 +110,14 @@ LISTO</textarea>
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const logEl = document.getElementById("log");
     const statusEl = document.getElementById("status");
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const state = {
       tool: "draw",
       drawing: false,
       last: null,
-      left: { device: null, tx: null, seq: 0 },
-      right: { device: null, tx: null, seq: 0 },
+      left:  { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
+      right: { device: null, tx: null, seq: 0, queue: Promise.resolve(), busy: false },
       hbTimer: null
     };
 
@@ -199,16 +200,24 @@ LISTO</textarea>
       img.src = URL.createObjectURL(f);
     });
 
-    function buildBmp1Bit() {
+    function buildRaw1Bit() {
       const { data } = ctx.getImageData(0, 0, W, H);
       const rowBytes = W / 8;
       const packed = new Uint8Array(rowBytes * H);
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const i = (y * W + x) * 4;
-          if ((data[i] + data[i+1] + data[i+2]) > 90) packed[y * rowBytes + (x >> 3)] |= (0x80 >> (x & 7));
+          if ((data[i] + data[i+1] + data[i+2]) > 90) {
+            packed[y * rowBytes + (x >> 3)] |= (0x80 >> (x & 7));
+          }
         }
       }
+      return packed;
+    }
+
+    function buildBmp1Bit() {
+      const packed = buildRaw1Bit();
+      const rowBytes = W / 8;
       const stride = Math.ceil(rowBytes / 4) * 4;
       const offset = 62, size = offset + stride * H;
       const buf = new ArrayBuffer(size), dv = new DataView(buf), u8 = new Uint8Array(buf);
@@ -217,7 +226,9 @@ LISTO</textarea>
       dv.setUint32(14, 40, true); dv.setInt32(18, W, true); dv.setInt32(22, H, true);
       dv.setUint16(26, 1, true); dv.setUint16(28, 1, true); dv.setUint32(34, stride * H, true);
       dv.setUint32(58, 0xFFFFFF, true);
-      for (let y = 0; y < H; y++) u8.set(packed.subarray((H - 1 - y) * rowBytes, (H - y) * rowBytes), offset + y * stride);
+      for (let y = 0; y < H; y++) {
+        u8.set(packed.subarray((H - 1 - y) * rowBytes, (H - y) * rowBytes), offset + y * stride);
+      }
       return new Blob([buf], { type: "image/bmp" });
     }
 
@@ -233,48 +244,136 @@ LISTO</textarea>
       statusEl.textContent = `BLE: IZQ ${state.left.tx ? "OK" : "--"} | DER ${state.right.tx ? "OK" : "--"}`;
     }
 
+    function enqueueSide(side, fn) {
+      const s = state[side];
+      s.queue = s.queue.then(fn, fn);
+      return s.queue;
+    }
+
+    async function connectGattRetry(device, svc, txU, rxU, side) {
+      let lastErr;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          if (device.gatt.connected) {
+            device.gatt.disconnect();
+            await sleep(250);
+          }
+          log(`Conectando GATT ${side} (intento ${attempt}/3)...`);
+          const server = await device.gatt.connect();
+          await sleep(300);
+          const service = await server.getPrimaryService(svc);
+          const tx = await service.getCharacteristic(txU);
+          try {
+            const rx = await service.getCharacteristic(rxU);
+            await rx.startNotifications();
+            rx.addEventListener("characteristicvaluechanged", (ev) => {
+              const hex = Array.from(new Uint8Array(ev.target.value.buffer))
+                .map(b => b.toString(16).padStart(2, "0")).join(" ");
+              log(`RX ${side}: ${hex}`);
+            });
+          } catch (_) { log(`Sin notificación RX en ${side}.`); }
+          return tx;
+        } catch (err) {
+          lastErr = err;
+          log(`Reintento GATT ${side}: ${err.message}`);
+          await sleep(700 * attempt);
+        }
+      }
+      throw lastErr;
+    }
+
     async function connectSide(side) {
       if (!navigator.bluetooth) return log("Este navegador no soporta Web Bluetooth.");
+      const other = side === "left" ? state.right.device : state.left.device;
       const svc = uuidService.value.trim().toLowerCase();
       const txU = uuidTx.value.trim().toLowerCase();
       const rxU = uuidRx.value.trim().toLowerCase();
-      const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [svc] });
-      const server = await device.gatt.connect();
-      const service = await server.getPrimaryService(svc);
-      const tx = await service.getCharacteristic(txU);
-      try {
-        const rx = await service.getCharacteristic(rxU);
-        await rx.startNotifications();
-        rx.addEventListener("characteristicvaluechanged", (ev) => {
-          const hex = Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ");
-          log(`RX ${side}: ${hex}`);
-        });
-      } catch (_) { log(`Sin notificación RX en ${side}.`); }
-      state[side] = { device, tx, seq: 0 };
-      device.addEventListener("gattserverdisconnected", () => { state[side].tx = null; updateStatus(); log(`Desconectado ${side}.`); });
+
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "Even G1" }],
+        optionalServices: [svc]
+      });
+
+      if (other && device.id === other.id) {
+        throw new Error(`Ese dispositivo (${device.name}) ya está asignado al otro lado.`);
+      }
+
+      const expected = side === "left" ? "_L_" : "_R_";
+      if (device.name && !device.name.includes(expected)) {
+        log(`Aviso: "${device.name}" no coincide con ${expected}.`);
+      }
+
+      const tx = await enqueueSide(side, () => connectGattRetry(device, svc, txU, rxU, side));
+      state[side].device = device;
+      state[side].tx = tx;
+      state[side].seq = 0;
+
+      device.addEventListener("gattserverdisconnected", () => {
+        state[side].tx = null;
+        updateStatus();
+        log(`Desconectado ${side}.`);
+      });
+
       updateStatus();
       log(`Conectado ${side}: ${device.name || device.id}`);
+
       if (!state.hbTimer) {
         state.hbTimer = setInterval(async () => {
           if (!chkHeartbeat.checked) return;
           for (const s of ["left", "right"]) {
-            if (state[s].tx) {
-              const hb = new Uint8Array([0x25, state[s].seq++ & 0xff]);
-              await writeBytes(s, hb);
+            if (state[s].tx && !state[s].busy) {
+              const seq = state[s].seq++ & 0xff;
+              await writeBytes(s, new Uint8Array([0x25, seq, 0x00]), 0).catch(() => {});
             }
           }
         }, 28000);
       }
     }
 
-    async function writeBytes(side, bytes) {
-      const tx = state[side]?.tx;
-      if (!tx) return;
-      for (let i = 0; i < bytes.length; i += 180) {
-        const part = bytes.slice(i, i + 180);
-        if (tx.writeValueWithoutResponse) await tx.writeValueWithoutResponse(part);
-        else await tx.writeValue(part);
+    async function writeBytes(side, bytes, pauseMs = 25) {
+      const s = state[side];
+      if (!s?.tx || !s.device?.gatt?.connected) return;
+      return enqueueSide(side, async () => {
+        s.busy = true;
+        try {
+          for (let i = 0; i < bytes.length; i += 180) {
+            const part = bytes.slice(i, i + 180);
+            if (s.tx.writeValueWithoutResponse) await s.tx.writeValueWithoutResponse(part);
+            else await s.tx.writeValue(part);
+            if (pauseMs > 0 && i + 180 < bytes.length) await sleep(pauseMs);
+          }
+        } finally {
+          s.busy = false;
+        }
+      });
+    }
+
+    async function sendText0x4E(side, text) {
+      const seq = state[side].seq++ & 0xff;
+      const enc = new TextEncoder().encode((text || "").slice(0, 120));
+      const pkt = new Uint8Array(4 + enc.length);
+      pkt[0] = 0x4e; pkt[1] = seq; pkt[2] = 1; pkt[3] = 0;
+      pkt.set(enc, 4);
+      await writeBytes(side, pkt, 20);
+      return pkt.length;
+    }
+
+    async function sendBitmap0x15(side, rawBytes) {
+      const seq = state[side].seq++ & 0xff;
+      const chunkSize = 175;
+      const total = Math.max(1, Math.ceil(rawBytes.length / chunkSize));
+      for (let i = 0; i < total; i++) {
+        const slice = rawBytes.subarray(i * chunkSize, (i + 1) * chunkSize);
+        const frame = new Uint8Array(5 + slice.length);
+        frame[0] = 0x15;
+        frame[1] = seq;
+        frame[2] = (total >> 8) & 0xff;
+        frame[3] = total & 0xff;
+        frame[4] = i & 0xff;
+        frame.set(slice, 5);
+        await writeBytes(side, frame, 30);
       }
+      return total;
     }
 
     btnLeft.onclick = () => connectSide("left").catch(e => log("Error IZQ: " + e.message));
@@ -282,22 +381,22 @@ LISTO</textarea>
 
     btnSend.onclick = async () => {
       try {
+        const activeSides = ["left", "right"].filter(s => state[s].tx);
+        if (!activeSides.length) return log("Conecta al menos una patilla primero.");
+
         if (sendMode.value === "text") {
-          const enc = new TextEncoder().encode(txtInput.value.slice(0, 120));
-          const pkt = new Uint8Array(4 + enc.length);
-          pkt[0] = 0x4e; pkt[1] = state.left.seq++ & 0xff; pkt[2] = 1; pkt[3] = 0;
-          pkt.set(enc, 4);
-          await writeBytes("left", pkt);
-          await writeBytes("right", pkt);
-          log(`Enviado 0x4E (${pkt.length} bytes).`);
+          for (const s of activeSides) {
+            const len = await sendText0x4E(s, txtInput.value);
+            log(`Enviado 0x4E a ${s} (${len} bytes).`);
+            await sleep(80);
+          }
         } else {
-          const buf = new Uint8Array(await buildBmp1Bit().arrayBuffer());
-          const pkt = new Uint8Array(4 + buf.length);
-          pkt[0] = 0x15; pkt[1] = 0x00; pkt[2] = (buf.length >> 8) & 0xff; pkt[3] = buf.length & 0xff;
-          pkt.set(buf, 4);
-          await writeBytes("left", pkt);
-          await writeBytes("right", pkt);
-          log(`Enviado BMP 0x15 (${buf.length} bytes).`);
+          const raw = buildRaw1Bit();
+          for (const s of activeSides) {
+            const chunks = await sendBitmap0x15(s, raw);
+            log(`Enviado BMP 0x15 a ${s} (${chunks} chunks, ${raw.length} bytes).`);
+            await sleep(120);
+          }
         }
       } catch (e) { log("Error envío: " + e.message); }
     };
