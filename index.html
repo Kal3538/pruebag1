@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR Hand Tracking — SBS + Fullscreen</title>
+  <title>AR Hand Tracking — Esqueleto SBS + Fullscreen</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
@@ -79,6 +79,15 @@
   </div>
 
   <script>
+    const HAND_CONNECTIONS = [
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [5, 9], [9, 10], [10, 11], [11, 12],
+      [9, 13], [13, 14], [14, 15], [15, 16],
+      [13, 17], [17, 18], [18, 19], [19, 20],
+      [0, 17]
+    ];
+
     const video = document.getElementById('cam-video');
     const canvas = document.getElementById('ar-canvas');
     const ctx = canvas.getContext('2d');
@@ -204,7 +213,38 @@
       }
     }
 
-    function drawEye(x0, eyeW, h, offsetX, dt, pinchEvent) {
+    function drawHandSkeleton(lms, x0, eyeW, h, offsetX) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const la = lms[a], lb = lms[b];
+        if (!la || !lb) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0 + (1 - la.x) * eyeW + offsetX, la.y * h);
+        ctx.lineTo(x0 + (1 - lb.x) * eyeW + offsetX, lb.y * h);
+        ctx.stroke();
+      }
+
+      lms.forEach((lm, idx) => {
+        const px = x0 + (1 - lm.x) * eyeW + offsetX;
+        const py = lm.y * h;
+        const isTip = idx === 4 || idx === 8 || idx === 12 || idx === 16 || idx === 20;
+        ctx.beginPath();
+        ctx.arc(px, py, isTip ? 5.5 : 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = (idx === 4 || idx === 8) ? '#34d399' : '#f8fafc';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#0284c7';
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    function drawEye(x0, eyeW, h, offsetX, pinchEvent) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, 0, eyeW, h);
@@ -239,19 +279,14 @@
       }
 
       if (latestLandmarks) {
-        const thumb = latestLandmarks[4];
         const index = latestLandmarks[8];
+        const thumb = latestLandmarks[4];
         const ix = x0 + (1 - index.x) * eyeW + offsetX;
         const iy = index.y * h;
         const tx = x0 + (1 - thumb.x) * eyeW + offsetX;
         const ty = thumb.y * h;
 
-        for (const lm of latestLandmarks) {
-          ctx.beginPath();
-          ctx.arc(x0 + (1 - lm.x) * eyeW + offsetX, lm.y * h, 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = '#38bdf8';
-          ctx.fill();
-        }
+        drawHandSkeleton(latestLandmarks, x0, eyeW, h, offsetX);
 
         const pinching = Math.hypot(tx - ix, ty - iy) < Math.min(eyeW, h) * 0.07;
         if (pinching && pinchCooldown <= 0) {
@@ -262,7 +297,7 @@
           ctx.stroke();
         }
         if (pinchEvent) {
-          const nx = (1 - index.x);
+          const nx = 1 - index.x;
           const ny = index.y;
           const hit = buttons.find((b) => Math.hypot(b.nx - nx, b.ny - ny) < 0.085);
           if (hit) hit.active = !hit.active;
@@ -304,10 +339,10 @@
 
       if (sbsEnabled) {
         const half = Math.floor(w / 2);
-        drawEye(0, half, h, -ipdShift, dt, pinchEvent);
-        drawEye(half, w - half, h, ipdShift, dt, false);
+        drawEye(0, half, h, -ipdShift, pinchEvent);
+        drawEye(half, w - half, h, ipdShift, false);
       } else {
-        drawEye(0, w, h, 0, dt, pinchEvent);
+        drawEye(0, w, h, 0, pinchEvent);
       }
     }
     requestAnimationFrame(loop);
