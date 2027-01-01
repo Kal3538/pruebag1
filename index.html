@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR Hand Tracking — Esqueleto SBS + Fullscreen</title>
+  <title>AR Guante Arquero 3D — Espejo Trasera</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     :root {
       --safe-top: calc(env(safe-area-inset-top, 0px) + 10px);
@@ -18,7 +19,9 @@
       background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;
     }
     #cam-video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-    #ar-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10; }
+    #bg-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 5; }
+    #three-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+    #ui-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 12; }
     #sbs-divider {
       position: fixed; top: 0; bottom: 0; left: 50%; width: 2px;
       transform: translateX(-50%); background: rgba(255,255,255,0.28);
@@ -32,10 +35,11 @@
     .btn {
       pointer-events: auto; border: 1px solid rgba(255,255,255,0.22);
       background: rgba(15,23,42,0.78); color: #f8fafc; border-radius: 12px;
-      padding: 8px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 8px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .btn.primary { background: #0ea5e9; color: #04131c; border-color: transparent; }
     .btn.active { background: #10b981; color: #052e16; border-color: transparent; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     #pill {
       pointer-events: auto; background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.14);
       border-radius: 999px; padding: 6px 10px; font-size: 11px; color: #cbd5e1;
@@ -54,13 +58,16 @@
 </head>
 <body>
   <video id="cam-video" playsinline muted></video>
-  <canvas id="ar-canvas"></canvas>
+  <canvas id="bg-canvas"></canvas>
+  <canvas id="three-canvas"></canvas>
+  <canvas id="ui-canvas"></canvas>
   <div id="sbs-divider"></div>
 
   <div id="hud">
-    <div id="pill">Listo para cámara</div>
+    <div id="pill">Cámara trasera lista</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      <button id="btn-start" class="btn primary" type="button">Iniciar cámara</button>
+      <button id="btn-start" class="btn primary" type="button">Iniciar</button>
+      <button id="btn-torch" class="btn" type="button" disabled>Lámpara: OFF</button>
       <button id="btn-sbs" class="btn" type="button">SBS: OFF</button>
       <button id="btn-full" class="btn" type="button">Pantalla completa</button>
       <button id="btn-clear" class="btn" type="button">Limpiar</button>
@@ -74,26 +81,29 @@
       <span id="ipd-val">0 px</span>
     </div>
     <div class="btn" style="pointer-events:none;font-size:11px;">
-      Pellizco = colocar · Toque = alternar
+      Guante arquero (espejo) · Pellizco = colocar · Toque = alternar
     </div>
   </div>
 
   <script>
-    const HAND_CONNECTIONS = [
+    const GLOVE_SEGMENTS = [
       [0, 1], [1, 2], [2, 3], [3, 4],
       [0, 5], [5, 6], [6, 7], [7, 8],
-      [5, 9], [9, 10], [10, 11], [11, 12],
-      [9, 13], [13, 14], [14, 15], [15, 16],
-      [13, 17], [17, 18], [18, 19], [19, 20],
-      [0, 17]
+      [1, 5]
     ];
+    const GLOVE_JOINTS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 
     const video = document.getElementById('cam-video');
-    const canvas = document.getElementById('ar-canvas');
-    const ctx = canvas.getContext('2d');
+    const bgCanvas = document.getElementById('bg-canvas');
+    const bgCtx = bgCanvas.getContext('2d');
+    const threeCanvas = document.getElementById('three-canvas');
+    const uiCanvas = document.getElementById('ui-canvas');
+    const uiCtx = uiCanvas.getContext('2d');
     const divider = document.getElementById('sbs-divider');
     const pill = document.getElementById('pill');
+
     const btnStart = document.getElementById('btn-start');
+    const btnTorch = document.getElementById('btn-torch');
     const btnSbs = document.getElementById('btn-sbs');
     const btnFull = document.getElementById('btn-full');
     const btnClear = document.getElementById('btn-clear');
@@ -105,11 +115,59 @@
     procCanvas.height = 240;
     const procCtx = procCanvas.getContext('2d');
 
+    const renderer = new THREE.WebGLRenderer({ canvas: threeCanvas, alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const scene = new THREE.Scene();
+    const camera3D = new THREE.PerspectiveCamera(55, 1, 0.1, 50);
+    camera3D.position.set(0, 0, 5);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 1.1));
+    const keyLight = new THREE.DirectionalLight(0x7dd3fc, 1.4);
+    keyLight.position.set(2, 4, 5);
+    scene.add(keyLight);
+
+    const gloveGroup = new THREE.Group();
+    gloveGroup.visible = false;
+    scene.add(gloveGroup);
+
+    const guardMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35,
+      transparent: true, opacity: 0.42, roughness: 0.25, metalness: 0.1
+    });
+    const tipMat = new THREE.MeshPhysicalMaterial({
+      color: 0x34d399, emissive: 0x059669, emissiveIntensity: 0.45,
+      transparent: true, opacity: 0.68, roughness: 0.2
+    });
+
+    const jointMeshes = GLOVE_JOINTS.map((idx) => {
+      const isTip = idx === 4 || idx === 8;
+      const r = isTip ? 0.14 : (idx === 0 ? 0.18 : 0.11);
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 12), isTip ? tipMat : guardMat);
+      gloveGroup.add(m);
+      return m;
+    });
+
+    const boneMeshes = GLOVE_SEGMENTS.map(([a]) => {
+      const isTipSeg = a === 3 || a === 7;
+      const r = isTipSeg ? 0.115 : 0.088;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 1.08, 1, 10), isTipSeg ? tipMat : guardMat);
+      gloveGroup.add(m);
+      return m;
+    });
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const dirVec = new THREE.Vector3();
+
     const buttons = [];
     let latestLandmarks = null;
     let pinchHold = 0;
     let pinchCooldown = 0;
     let running = false;
+    let currentTrack = null;
+    let torchSupported = false;
+    let torchOn = false;
     let sbsEnabled = false;
     let ipdShift = 0;
     let sending = false;
@@ -117,9 +175,13 @@
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const w = window.innerWidth, h = window.innerHeight;
+      for (const c of [bgCanvas, uiCanvas]) {
+        c.width = Math.floor(w * dpr);
+        c.height = Math.floor(h * dpr);
+        c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      renderer.setSize(w, h, false);
     }
     window.addEventListener('resize', resize);
     resize();
@@ -137,23 +199,60 @@
       latestLandmarks = (res.multiHandLandmarks && res.multiHandLandmarks[0]) || null;
     });
 
+    function stopStream() {
+      if (video.srcObject) {
+        video.srcObject.getTracks().forEach((t) => t.stop());
+        video.srcObject = null;
+      }
+      currentTrack = null;
+      torchSupported = false;
+      torchOn = false;
+      btnTorch.disabled = true;
+      btnTorch.textContent = 'Lámpara: OFF';
+      btnTorch.classList.remove('active');
+    }
+
     async function startCamera() {
+      stopStream();
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
         video.srcObject = stream;
         await video.play();
+        currentTrack = stream.getVideoTracks()[0] || null;
+
+        if (currentTrack && typeof currentTrack.getCapabilities === 'function') {
+          const caps = currentTrack.getCapabilities();
+          torchSupported = Boolean(caps && caps.torch);
+        }
+        btnTorch.disabled = !torchSupported;
+
         running = true;
-        btnStart.textContent = 'Cámara activa';
+        btnStart.textContent = 'Trasera ON';
         pill.textContent = 'Buscando mano...';
       } catch (_) {
+        running = false;
         pill.textContent = 'Sin permiso de cámara (usa toque)';
       }
     }
 
     btnStart.addEventListener('click', startCamera);
+
+    btnTorch.addEventListener('click', async () => {
+      if (!currentTrack || !torchSupported) return;
+      try {
+        const next = !torchOn;
+        await currentTrack.applyConstraints({ advanced: [{ torch: next }] });
+        torchOn = next;
+        btnTorch.textContent = torchOn ? 'Lámpara: ON' : 'Lámpara: OFF';
+        btnTorch.classList.toggle('active', torchOn);
+      } catch (_) {
+        pill.textContent = 'Lámpara no disponible en este lente';
+      }
+    });
+
     btnClear.addEventListener('click', () => { buttons.length = 0; });
 
     btnSbs.addEventListener('click', () => {
@@ -197,7 +296,7 @@
       return { nx: localX / half, ny: clientY / h };
     }
 
-    canvas.addEventListener('pointerdown', (e) => {
+    uiCanvas.addEventListener('pointerdown', (e) => {
       const { nx, ny } = toNormCoords(e.clientX, e.clientY);
       const hit = buttons.find((b) => Math.hypot(b.nx - nx, b.ny - ny) < 0.08);
       if (hit) hit.active = !hit.active;
@@ -207,105 +306,127 @@
     async function pumpHands() {
       if (running && !sending && video.readyState >= 2) {
         sending = true;
+        procCtx.save();
+        procCtx.translate(procCanvas.width, 0);
+        procCtx.scale(-1, 1);
         procCtx.drawImage(video, 0, 0, procCanvas.width, procCanvas.height);
+        procCtx.restore();
         try { await hands.send({ image: procCanvas }); } catch (_) {}
         sending = false;
       }
     }
 
-    function drawHandSkeleton(lms, x0, eyeW, h, offsetX) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      for (const [a, b] of HAND_CONNECTIONS) {
-        const la = lms[a], lb = lms[b];
-        if (!la || !lb) continue;
-        ctx.beginPath();
-        ctx.moveTo(x0 + (1 - la.x) * eyeW + offsetX, la.y * h);
-        ctx.lineTo(x0 + (1 - lb.x) * eyeW + offsetX, lb.y * h);
-        ctx.stroke();
+    function drawVideoEye(x0, eyeW, h) {
+      bgCtx.save();
+      bgCtx.beginPath();
+      bgCtx.rect(x0, 0, eyeW, h);
+      bgCtx.clip();
+      if (running && video.readyState >= 2) {
+        bgCtx.save();
+        bgCtx.translate(x0 + eyeW, 0);
+        bgCtx.scale(-1, 1);
+        bgCtx.drawImage(video, 0, 0, eyeW, h);
+        bgCtx.restore();
+      } else {
+        bgCtx.fillStyle = '#0b1120';
+        bgCtx.fillRect(x0, 0, eyeW, h);
       }
-
-      lms.forEach((lm, idx) => {
-        const px = x0 + (1 - lm.x) * eyeW + offsetX;
-        const py = lm.y * h;
-        const isTip = idx === 4 || idx === 8 || idx === 12 || idx === 16 || idx === 20;
-        ctx.beginPath();
-        ctx.arc(px, py, isTip ? 5.5 : 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = (idx === 4 || idx === 8) ? '#34d399' : '#f8fafc';
-        ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = '#0284c7';
-        ctx.stroke();
-      });
-      ctx.restore();
+      bgCtx.restore();
     }
 
-    function drawEye(x0, eyeW, h, offsetX, pinchEvent) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, 0, eyeW, h);
-      ctx.clip();
+    function updateGlove3D(lms, pinchFactor) {
+      if (!lms) { gloveGroup.visible = false; return; }
+      gloveGroup.visible = true;
 
-      if (running && video.readyState >= 2) {
-        ctx.save();
-        ctx.translate(x0 + eyeW, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(video, 0, 0, eyeW, h);
-        ctx.restore();
-      } else {
-        ctx.fillStyle = '#0b1120';
-        ctx.fillRect(x0, 0, eyeW, h);
-      }
+      const pts = GLOVE_JOINTS.map((idx) => {
+        const lm = lms[idx];
+        return new THREE.Vector3(
+          (lm.x - 0.5) * 6.4,
+          (0.5 - lm.y) * 4.2,
+          THREE.MathUtils.clamp(-(lm.z || 0) * 5.0, -1.8, 1.8)
+        );
+      });
+
+      pts.forEach((pt, i) => {
+        jointMeshes[i].position.copy(pt);
+        const s = (i === 4 || i === 8) ? 1 + pinchFactor * 0.35 : 1;
+        jointMeshes[i].scale.setScalar(s);
+      });
+
+      GLOVE_SEGMENTS.forEach(([a, b], i) => {
+        const ia = GLOVE_JOINTS.indexOf(a);
+        const ib = GLOVE_JOINTS.indexOf(b);
+        pA.copy(pts[ia]);
+        pB.copy(pts[ib]);
+        dirVec.subVectors(pB, pA);
+        const len = Math.max(dirVec.length(), 0.001);
+        const mesh = boneMeshes[i];
+        mesh.position.copy(pA).addScaledVector(dirVec, 0.5);
+        mesh.scale.set(1, len, 1);
+        mesh.quaternion.setFromUnitVectors(upVec, dirVec.normalize());
+      });
+    }
+
+    function renderThreeEye(x0, eyeW, h, offsetX) {
+      camera3D.aspect = eyeW / h;
+      camera3D.position.x = -(offsetX / Math.max(eyeW, 1)) * 3.2;
+      camera3D.updateProjectionMatrix();
+      renderer.setViewport(x0, 0, eyeW, h);
+      renderer.setScissor(x0, 0, eyeW, h);
+      renderer.render(scene, camera3D);
+    }
+
+    function drawUiEye(x0, eyeW, h, offsetX, pinchEvent) {
+      uiCtx.save();
+      uiCtx.beginPath();
+      uiCtx.rect(x0, 0, eyeW, h);
+      uiCtx.clip();
 
       for (const b of buttons) {
         const bx = x0 + b.nx * eyeW + offsetX;
         const by = b.ny * h;
-        ctx.beginPath();
-        ctx.arc(bx, by, 30, 0, Math.PI * 2);
-        ctx.fillStyle = b.active ? 'rgba(16,185,129,0.75)' : 'rgba(14,165,233,0.45)';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#f8fafc';
-        ctx.stroke();
-        ctx.fillStyle = '#fff';
-        ctx.font = '600 11px system-ui';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(b.active ? 'ON' : b.label, bx, by);
+        uiCtx.beginPath();
+        uiCtx.arc(bx, by, 30, 0, Math.PI * 2);
+        uiCtx.fillStyle = b.active ? 'rgba(16,185,129,0.75)' : 'rgba(14,165,233,0.45)';
+        uiCtx.fill();
+        uiCtx.lineWidth = 2;
+        uiCtx.strokeStyle = '#f8fafc';
+        uiCtx.stroke();
+        uiCtx.fillStyle = '#fff';
+        uiCtx.font = '600 11px system-ui';
+        uiCtx.textAlign = 'center';
+        uiCtx.textBaseline = 'middle';
+        uiCtx.fillText(b.active ? 'ON' : b.label, bx, by);
       }
 
       if (latestLandmarks) {
-        const index = latestLandmarks[8];
         const thumb = latestLandmarks[4];
-        const ix = x0 + (1 - index.x) * eyeW + offsetX;
+        const index = latestLandmarks[8];
+        const ix = x0 + index.x * eyeW + offsetX;
         const iy = index.y * h;
-        const tx = x0 + (1 - thumb.x) * eyeW + offsetX;
+        const tx = x0 + thumb.x * eyeW + offsetX;
         const ty = thumb.y * h;
-
-        drawHandSkeleton(latestLandmarks, x0, eyeW, h, offsetX);
-
         const pinching = Math.hypot(tx - ix, ty - iy) < Math.min(eyeW, h) * 0.07;
+
         if (pinching && pinchCooldown <= 0) {
-          ctx.beginPath();
-          ctx.arc(ix, iy, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(pinchHold / 0.45, 1));
-          ctx.strokeStyle = '#34d399';
-          ctx.lineWidth = 4;
-          ctx.stroke();
+          uiCtx.beginPath();
+          uiCtx.arc(ix, iy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(pinchHold / 0.45, 1));
+          uiCtx.strokeStyle = '#34d399';
+          uiCtx.lineWidth = 4;
+          uiCtx.stroke();
         }
         if (pinchEvent) {
-          const nx = 1 - index.x;
+          const nx = index.x;
           const ny = index.y;
           const hit = buttons.find((b) => Math.hypot(b.nx - nx, b.ny - ny) < 0.085);
           if (hit) hit.active = !hit.active;
           else buttons.push({ nx, ny, active: false, label: `BTN ${buttons.length + 1}` });
         }
       }
-      ctx.restore();
+      uiCtx.restore();
     }
+
+    renderer.setScissorTest(true);
 
     function loop(now) {
       requestAnimationFrame(loop);
@@ -313,7 +434,10 @@
       lastTime = now;
 
       const w = window.innerWidth, h = window.innerHeight;
-      ctx.clearRect(0, 0, w, h);
+      bgCtx.clearRect(0, 0, w, h);
+      uiCtx.clearRect(0, 0, w, h);
+      renderer.clear();
+
       if (running) pumpHands();
       if (pinchCooldown > 0) pinchCooldown -= dt;
 
@@ -331,18 +455,26 @@
           pill.textContent = 'Pellizco...';
         } else {
           pinchHold = Math.max(0, pinchHold - dt * 2);
-          pill.textContent = `Mano OK · ${buttons.length} btn`;
+          pill.textContent = `Guante OK · ${buttons.length} btn`;
         }
       } else if (running) {
         pill.textContent = 'Buscando mano...';
       }
 
+      updateGlove3D(latestLandmarks, Math.min(pinchHold / 0.45, 1));
+
       if (sbsEnabled) {
         const half = Math.floor(w / 2);
-        drawEye(0, half, h, -ipdShift, pinchEvent);
-        drawEye(half, w - half, h, ipdShift, false);
+        drawVideoEye(0, half, h);
+        drawVideoEye(half, w - half, h);
+        renderThreeEye(0, half, h, -ipdShift);
+        renderThreeEye(half, w - half, h, ipdShift);
+        drawUiEye(0, half, h, -ipdShift, pinchEvent);
+        drawUiEye(half, w - half, h, ipdShift, false);
       } else {
-        drawEye(0, w, h, 0, pinchEvent);
+        drawVideoEye(0, w, h);
+        renderThreeEye(0, w, h, 0);
+        drawUiEye(0, w, h, 0, pinchEvent);
       }
     }
     requestAnimationFrame(loop);
