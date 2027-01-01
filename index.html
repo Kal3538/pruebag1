@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR Puntos Fijos · Giro + Acelerómetro</title>
+  <title>AR 2 Dedos · Escáner Directo + SBS</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
@@ -40,9 +40,10 @@
       padding: 7px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
       backdrop-filter: blur(3px);
     }
-    .btn.primary { background: rgba(14,165,233,0.58); border-color: rgba(125,211,252,0.45); }
-    .btn.active { background: rgba(16,185,129,0.58); border-color: rgba(110,231,183,0.5); }
-    .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.85); }
+    .btn.primary { background: rgba(14,165,233,0.62); border-color: rgba(125,211,252,0.5); }
+    .btn.active { background: rgba(16,185,129,0.62); border-color: rgba(110,231,183,0.55); }
+    .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.9); }
+
     .pill {
       background: rgba(15,23,42,0.32); border: 1px solid rgba(255,255,255,0.14);
       border-radius: 999px; padding: 5px 9px; font-size: 10px; color: #e2e8f0;
@@ -58,13 +59,24 @@
       margin-top: 8px; display: flex; align-items: center; gap: 6px;
       background: rgba(15,23,42,0.34); border-radius: 10px; padding: 6px 8px; font-size: 10px;
     }
-    .scan-card {
+    .quick-scan {
       position: absolute; left: var(--safe-left); bottom: var(--safe-bottom);
-      max-width: min(280px, 90%); background: rgba(15,23,42,0.38);
-      border: 1px solid rgba(56,189,248,0.42); border-radius: 12px;
-      padding: 7px 10px; font-size: 11px; display: none; backdrop-filter: blur(4px);
+      z-index: 2; padding: 9px 14px; font-size: 12px;
+      background: rgba(14,165,233,0.56); border-color: rgba(125,211,252,0.55);
     }
-    .scan-card.visible { display: block; }
+    .scan-card {
+      position: absolute; left: var(--safe-left); bottom: calc(var(--safe-bottom) + 46px);
+      width: min(300px, 92%);
+      display: none; gap: 9px; align-items: center;
+      background: rgba(15,23,42,0.44); border: 1px solid rgba(56,189,248,0.45);
+      border-radius: 12px; padding: 8px; font-size: 11px; backdrop-filter: blur(5px);
+    }
+    .scan-card.visible { display: flex; }
+    .scan-thumb {
+      width: 78px; height: 58px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.28);
+      filter: brightness(1.55) contrast(1.25);
+    }
     #hand-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 35; pointer-events: none; }
   </style>
 </head>
@@ -72,6 +84,7 @@
   <video id="cam-video" playsinline muted></video>
   <canvas id="bg-canvas"></canvas>
   <div id="sbs-divider"></div>
+
   <div id="hud-layer">
     <div id="eye-hud-left" class="eye-hud"></div>
     <div id="eye-hud-right" class="eye-hud"></div>
@@ -86,18 +99,15 @@
     <aside class="drawer" data-role="drawer">
       <div class="drawer-grid">
         <button class="btn primary" data-action="start" type="button">Iniciar</button>
-        <button class="btn" data-action="sensors" data-role="sensors" type="button">Sensores: OFF</button>
-        <button class="btn" data-action="recenter" type="button">Recentrar</button>
         <button class="btn active" data-action="hand" data-role="hand" type="button">Mano: ON</button>
-        <button class="btn" data-action="scan" type="button">Escanear</button>
         <button class="btn" data-action="sbs" data-role="sbs" type="button">SBS: OFF</button>
         <button class="btn" data-action="mode" data-role="mode" type="button">Modo: Tiempo</button>
         <button class="btn" data-action="full" data-role="full" type="button">Pantalla completa</button>
-        <button class="btn" data-action="clear" type="button" style="grid-column: span 2;">Limpiar todo</button>
+        <button class="btn" data-action="clear" type="button">Limpiar todo</button>
       </div>
       <div class="ctrl-box">
         <span>Tiempo</span>
-        <input type="range" min="1" max="5" step="0.5" value="3" data-role="hold-time" style="flex:1;" />
+        <input type="range" min="0.5" max="5" step="0.5" value="3" data-role="hold-time" style="flex:1;" />
         <span data-role="hold-val">3.0s</span>
       </div>
       <div class="ctrl-box">
@@ -106,17 +116,21 @@
         <span data-role="ipd-val">0 px</span>
       </div>
     </aside>
+
     <div class="scan-card" data-role="scan-card">
-      <div data-role="scan-title" style="font-weight:700;color:#7dd3fc;">Sin escaneo</div>
-      <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Toca la pantalla para fijar puntos.</div>
+      <img class="scan-thumb" data-role="scan-thumb" alt="Captura" />
+      <div style="min-width:0;">
+        <div data-role="scan-title" style="font-weight:700;color:#7dd3fc;">Sin escaneo</div>
+        <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Pulsa Escanear.</div>
+      </div>
     </div>
+
+    <button class="btn quick-scan" data-action="scan" type="button">Escanear</button>
   </template>
 
   <script>
     const TWO_FINGER_CONNECTIONS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8]];
     const TWO_FINGER_JOINTS = [0,1,2,3,4,5,6,7,8];
-    const FOV_X = 1.05; // rad aprox horizontal
-    const FOV_Y = 0.72; // rad aprox vertical
 
     const video = document.getElementById('cam-video');
     const bgCanvas = document.getElementById('bg-canvas');
@@ -134,11 +148,16 @@
     const procCanvas = document.createElement('canvas');
     procCanvas.width = 320; procCanvas.height = 240;
     const procCtx = procCanvas.getContext('2d');
+
     const scanSampleCanvas = document.createElement('canvas');
     scanSampleCanvas.width = 48; scanSampleCanvas.height = 48;
     const scanSampleCtx = scanSampleCanvas.getContext('2d');
 
-    const pinnedPoints = []; // { yaw, pitch, label }
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = 96; thumbCanvas.height = 72;
+    const thumbCtx = thumbCanvas.getContext('2d');
+
+    const pinnedPoints = [];
     const scans = [];
     let smoothLandmarks = null;
     let handEnabled = true;
@@ -152,76 +171,6 @@
     let lastTime = performance.now();
 
     let holdKey = null, holdTimer = 0, holdCooldown = 0, pinchArmed = true;
-
-    // Orientación (giroscopio + acelerómetro)
-    let sensorsEnabled = false;
-    let hasRef = false;
-    let refYaw = 0, refPitch = 0;
-    let targetYaw = 0, targetPitch = 0;
-    let viewYaw = 0, viewPitch = 0;
-    let lastSample = null;
-    let accelMag = 0;
-
-    function wrapAngle(a) {
-      while (a > Math.PI) a -= Math.PI * 2;
-      while (a < -Math.PI) a += Math.PI * 2;
-      return a;
-    }
-
-    function getScreenAngleRad() {
-      const ang = (screen.orientation && typeof screen.orientation.angle === 'number')
-        ? screen.orientation.angle
-        : (typeof window.orientation === 'number' ? window.orientation : 0);
-      return ((ang || 0) * Math.PI) / 180;
-    }
-
-    function onOrientation(e) {
-      if (!sensorsEnabled || e.alpha === null || e.beta === null || e.gamma === null) return;
-      if (lastSample) {
-        const dA = Math.abs(wrapAngle(((e.alpha - lastSample.a) * Math.PI) / 180));
-        if (dA > 0.72) return; // descarta pico brusco
-      }
-      lastSample = { a: e.alpha, b: e.beta, g: e.gamma };
-
-      const sAng = getScreenAngleRad();
-      const alpha = (e.alpha * Math.PI) / 180;
-      const beta = (e.beta * Math.PI) / 180;
-      const gamma = (e.gamma * Math.PI) / 180;
-
-      // Compensación simple por orientación de pantalla para yaw/pitch estables
-      const yawRaw = wrapAngle(alpha + Math.sin(sAng) * gamma);
-      const pitchRaw = Math.max(-1.25, Math.min(1.25, Math.cos(sAng) * (beta - Math.PI / 2) + Math.sin(sAng) * gamma));
-
-      if (!hasRef) { refYaw = yawRaw; refPitch = pitchRaw; hasRef = true; }
-      targetYaw = wrapAngle(yawRaw - refYaw);
-      targetPitch = Math.max(-1.25, Math.min(1.25, pitchRaw - refPitch));
-    }
-
-    function onMotion(e) {
-      if (!sensorsEnabled) return;
-      const a = e.accelerationIncludingGravity || e.acceleration;
-      if (!a) return;
-      const mag = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
-      accelMag = accelMag * 0.8 + Math.abs(mag - 9.81) * 0.2;
-    }
-
-    async function enableSensors() {
-      try {
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-          const r = await DeviceOrientationEvent.requestPermission();
-          if (r !== 'granted') return;
-        }
-        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-          await DeviceMotionEvent.requestPermission().catch(() => {});
-        }
-        window.addEventListener('deviceorientation', onOrientation, true);
-        window.addEventListener('devicemotion', onMotion, true);
-        sensorsEnabled = true;
-        hasRef = false;
-        lastSample = null;
-        syncHud();
-      } catch (_) {}
-    }
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -252,12 +201,10 @@
 
     function syncHud() {
       const fullActive = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const last = scans[scans.length - 1];
       for (const eye of eyes) {
         eye.querySelector('[data-role="drawer"]').classList.toggle('open', drawerOpen);
         eye.querySelector('[data-action="settings"]').classList.toggle('active', drawerOpen);
-        const sBtn = eye.querySelector('[data-role="sensors"]');
-        sBtn.textContent = sensorsEnabled ? 'Sensores: ON' : 'Sensores: OFF';
-        sBtn.classList.toggle('active', sensorsEnabled);
         const hBtn = eye.querySelector('[data-role="hand"]');
         hBtn.textContent = handEnabled ? 'Mano: ON' : 'Mano: OFF';
         hBtn.classList.toggle('active', handEnabled);
@@ -274,12 +221,15 @@
         eye.querySelector('[data-role="hold-val"]').textContent = `${holdSeconds.toFixed(1)}s`;
         eye.querySelector('[data-role="ipd"]').value = ipdShift;
         eye.querySelector('[data-role="ipd-val"]').textContent = `${ipdShift} px`;
+
         const card = eye.querySelector('[data-role="scan-card"]');
-        const last = scans[scans.length - 1];
         card.classList.toggle('visible', Boolean(last));
         if (last) {
           eye.querySelector('[data-role="scan-title"]').textContent = last.title;
           eye.querySelector('[data-role="scan-desc"]').textContent = last.desc;
+          const img = eye.querySelector('[data-role="scan-thumb"]');
+          if (last.thumb) { img.src = last.thumb; img.style.display = 'block'; }
+          else img.style.display = 'none';
         }
       }
       document.body.classList.toggle('sbs-active', sbsEnabled);
@@ -299,29 +249,14 @@
       } catch (_) { running = false; }
     }
 
-    function addPinnedPoint(nx, ny) {
-      const yaw = wrapAngle(viewYaw + (nx - 0.5) * FOV_X);
-      const pitch = Math.max(-1.2, Math.min(1.2, viewPitch + (0.5 - ny) * FOV_Y));
-      pinnedPoints.push({ yaw, pitch, label: `P${pinnedPoints.length + 1}` });
-    }
-
-    function projectPoint(pt, eyeW, h) {
-      const dYaw = wrapAngle(pt.yaw - viewYaw);
-      const dPitch = pt.pitch - viewPitch;
-      if (Math.abs(dYaw) > FOV_X * 0.65 || Math.abs(dPitch) > FOV_Y * 0.65) return null;
-      return {
-        x: (0.5 + dYaw / FOV_X) * eyeW,
-        y: (0.5 - dPitch / FOV_Y) * h
-      };
-    }
-
-    function describeRegion(nx, ny) {
-      let label = 'Objeto en escena', desc = 'Captura local sin red.';
+    function captureScan(nx, ny) {
+      let label = 'Objeto en escena', desc = 'Captura local sin red.', thumb = '';
       if (running && video.readyState >= 2) {
         const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-        const boxW = Math.max(24, vw * 0.22), boxH = Math.max(24, vh * 0.22);
+        const boxW = Math.max(40, vw * 0.36), boxH = Math.max(40, vh * 0.36);
         const sx = Math.max(0, Math.min(vw - boxW, nx * vw - boxW / 2));
         const sy = Math.max(0, Math.min(vh - boxH, ny * vh - boxH / 2));
+
         scanSampleCtx.drawImage(video, sx, sy, boxW, boxH, 0, 0, 48, 48);
         const d = scanSampleCtx.getImageData(0, 0, 48, 48).data;
         let rS = 0, bS = 0, lS = 0, lQ = 0, n = 0;
@@ -336,27 +271,24 @@
         else if (rA - bA > 35) { label = 'Tono cálido'; desc = `Contraste ${Math.round(c)} · madera o cobre.`; }
         else if (bA - rA > 28) { label = 'Tono frío'; desc = `Contraste ${Math.round(c)} · metal o pantalla.`; }
         else { label = 'Elemento neutro'; desc = `Brillo ${Math.round(lA)} · relieve ${Math.round(c)}.`; }
+
+        thumbCtx.save();
+        thumbCtx.filter = 'brightness(1.55) contrast(1.25)';
+        thumbCtx.drawImage(video, sx, sy, boxW, boxH, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        thumbCtx.restore();
+        thumb = thumbCanvas.toDataURL('image/jpeg', 0.72);
       }
-      scans.push({
-        yaw: wrapAngle(viewYaw + (nx - 0.5) * FOV_X),
-        pitch: Math.max(-1.2, Math.min(1.2, viewPitch + (0.5 - ny) * FOV_Y)),
-        title: `SCAN ${scans.length + 1}: ${label}`,
-        desc
-      });
+      scans.push({ nx, ny, title: `SCAN ${scans.length + 1}: ${label}`, desc, thumb });
       syncHud();
     }
 
     async function runAction(action, idx = null) {
       if (action === 'settings') drawerOpen = !drawerOpen;
       else if (action === 'start') await startCamera();
-      else if (action === 'sensors') {
-        if (!sensorsEnabled) await enableSensors();
-        else { sensorsEnabled = false; hasRef = false; syncHud(); }
-      } else if (action === 'recenter') { hasRef = false; targetYaw = 0; targetPitch = 0; viewYaw = 0; viewPitch = 0; }
       else if (action === 'hand') { handEnabled = !handEnabled; if (!handEnabled) { smoothLandmarks = null; holdTimer = 0; } }
       else if (action === 'scan') {
         const pt = (handEnabled && smoothLandmarks && smoothLandmarks[8]) ? smoothLandmarks[8] : { x: 0.5, y: 0.5 };
-        describeRegion(pt.x, pt.y);
+        captureScan(pt.x, pt.y);
       } else if (action === 'sbs') sbsEnabled = !sbsEnabled;
       else if (action === 'mode') { selectMode = selectMode === 'time' ? 'pinch' : 'time'; holdTimer = 0; }
       else if (action === 'full') {
@@ -383,7 +315,7 @@
       const w = window.innerWidth, h = window.innerHeight;
       const eyeW = sbsEnabled ? w / 2 : w;
       const localX = sbsEnabled && e.clientX >= eyeW ? e.clientX - eyeW : e.clientX;
-      addPinnedPoint(localX / eyeW, e.clientY / h);
+      pinnedPoints.push({ nx: localX / eyeW, ny: e.clientY / h, label: `P${pinnedPoints.length + 1}` });
     });
 
     for (const eye of eyes) {
@@ -416,7 +348,10 @@
       const eyeW = sbsEnabled ? w / 2 : w;
       const sx = indexPt.x * eyeW, sy = indexPt.y * h;
       for (const eye of eyes) {
-        const targets = [eye.querySelector('[data-action="settings"]')];
+        const targets = [
+          eye.querySelector('[data-action="settings"]'),
+          eye.querySelector('.quick-scan')
+        ];
         if (drawerOpen) targets.push(...eye.querySelectorAll('.drawer [data-action]'));
         for (const el of targets) {
           const r = el.getBoundingClientRect();
@@ -428,8 +363,8 @@
         }
       }
       for (let i = 0; i < scans.length; i++) {
-        const p = projectPoint(scans[i], eyeW, h);
-        if (p && Math.hypot(p.x - sx, p.y - sy) < 42) {
+        const s = scans[i];
+        if (Math.hypot(s.nx * eyeW - sx, s.ny * h - sy) < 58) {
           return { key: `scan:${i}`, action: 'select-scan', idx: i, label: `SCAN ${i + 1}` };
         }
       }
@@ -443,25 +378,29 @@
       else { bgCtx.fillStyle = '#0b1120'; bgCtx.fillRect(x0, 0, eyeW, h); }
 
       for (const pt of pinnedPoints) {
-        const p = projectPoint(pt, eyeW, h);
-        if (!p) continue;
-        const px = x0 + p.x + offsetX, py = p.y;
-        bgCtx.beginPath(); bgCtx.arc(px, py, 10, 0, Math.PI * 2);
-        bgCtx.fillStyle = 'rgba(16,185,129,0.68)'; bgCtx.fill();
-        bgCtx.lineWidth = 2; bgCtx.strokeStyle = 'rgba(255,255,255,0.85)'; bgCtx.stroke();
+        const px = x0 + pt.nx * eyeW + offsetX, py = pt.ny * h;
+        bgCtx.beginPath(); bgCtx.arc(px, py, 9, 0, Math.PI * 2);
+        bgCtx.fillStyle = 'rgba(16,185,129,0.52)'; bgCtx.fill();
+        bgCtx.lineWidth = 1.8; bgCtx.strokeStyle = 'rgba(255,255,255,0.75)'; bgCtx.stroke();
         bgCtx.fillStyle = '#ecfdf5'; bgCtx.font = '700 10px system-ui'; bgCtx.textAlign = 'center';
-        bgCtx.fillText(pt.label, px, py - 15);
+        bgCtx.fillText(pt.label, px, py - 14);
       }
 
       scans.forEach((s, idx) => {
-        const p = projectPoint(s, eyeW, h);
-        if (!p) return;
-        const sx = x0 + p.x + offsetX, sy = p.y;
-        bgCtx.strokeStyle = 'rgba(245,158,11,0.72)'; bgCtx.lineWidth = 2;
-        bgCtx.strokeRect(sx - 26, sy - 26, 52, 52);
-        bgCtx.fillStyle = 'rgba(15,23,42,0.5)'; bgCtx.fillRect(sx - 36, sy - 44, 72, 16);
-        bgCtx.fillStyle = '#fde68a'; bgCtx.font = '600 10px system-ui'; bgCtx.textAlign = 'center';
-        bgCtx.fillText(`SCAN ${idx + 1}`, sx, sy - 36);
+        const sx = x0 + s.nx * eyeW + offsetX, sy = s.ny * h;
+        const size = 110;
+        bgCtx.fillStyle = 'rgba(15,23,42,0.16)';
+        bgCtx.fillRect(sx - size / 2, sy - size / 2, size, size);
+        bgCtx.strokeStyle = 'rgba(245,158,11,0.55)';
+        bgCtx.lineWidth = 2;
+        bgCtx.strokeRect(sx - size / 2, sy - size / 2, size, size);
+        bgCtx.fillStyle = 'rgba(15,23,42,0.42)';
+        bgCtx.fillRect(sx - 42, sy - size / 2 - 20, 84, 17);
+        bgCtx.fillStyle = 'rgba(253,230,138,0.92)';
+        bgCtx.font = '600 10px system-ui';
+        bgCtx.textAlign = 'center';
+        bgCtx.textBaseline = 'middle';
+        bgCtx.fillText(`SCAN ${idx + 1}`, sx, sy - size / 2 - 11);
       });
       bgCtx.restore();
     }
@@ -504,16 +443,10 @@
       const w = window.innerWidth, h = window.innerHeight;
       bgCtx.clearRect(0, 0, w, h); handCtx.clearRect(0, 0, w, h);
 
-      if (sensorsEnabled) {
-        const k = 1 - Math.exp(-dt * 12);
-        viewYaw = wrapAngle(viewYaw + wrapAngle(targetYaw - viewYaw) * k);
-        viewPitch += (targetPitch - viewPitch) * k;
-      }
-
       if (running && handEnabled) pumpHands();
       if (holdCooldown > 0) holdCooldown -= dt;
 
-      let statusText = `${sensorsEnabled ? 'Sensores ON' : 'Sin sensores'} · ${pinnedPoints.length} pts`;
+      let statusText = `${handEnabled ? 'Mano ON' : 'Mano OFF'} · ${scans.length} scan`;
       let activeKey = null, touching = false;
 
       if (handEnabled && smoothLandmarks && holdCooldown <= 0) {
@@ -533,8 +466,6 @@
           }
         } else { holdKey = null; holdTimer = Math.max(0, holdTimer - dt * 2); if (!touching) pinchArmed = true; }
       } else { holdKey = null; holdTimer = Math.max(0, holdTimer - dt * 2); pinchArmed = true; }
-
-      if (sensorsEnabled && accelMag > 4.5) statusText += ' · mov';
 
       for (const eye of eyes) {
         eye.querySelector('[data-role="pill"]').textContent = statusText;
