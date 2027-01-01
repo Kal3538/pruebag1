@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR 2 Dedos · Hold 3s + SBS HUD</title>
+  <title>AR 2 Dedos · Tiempo/Pellizco + SBS</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
@@ -18,7 +18,7 @@
       background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;
     }
     #cam-video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-    #ar-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10; }
+    #bg-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
     #sbs-divider {
       position: fixed; top: 0; bottom: 0; left: 50%; width: 2px;
       transform: translateX(-50%); background: rgba(255,255,255,0.22);
@@ -38,49 +38,54 @@
     .hud-top { display: flex; align-items: center; gap: 8px; }
     .btn {
       pointer-events: auto; border: 1px solid rgba(255,255,255,0.22);
-      background: rgba(15,23,42,0.44); color: #f8fafc; border-radius: 12px;
+      background: rgba(15,23,42,0.36); color: #f8fafc; border-radius: 12px;
       padding: 7px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
-      backdrop-filter: blur(4px);
+      backdrop-filter: blur(3px);
     }
-    .btn.primary { background: rgba(14,165,233,0.68); color: #f8fafc; border-color: rgba(125,211,252,0.5); }
-    .btn.active { background: rgba(16,185,129,0.68); color: #ecfdf5; border-color: rgba(110,231,183,0.55); }
-    .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.9); }
+    .btn.primary { background: rgba(14,165,233,0.58); color: #f8fafc; border-color: rgba(125,211,252,0.45); }
+    .btn.active { background: rgba(16,185,129,0.58); color: #ecfdf5; border-color: rgba(110,231,183,0.5); }
+    .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.85); }
 
     .pill {
-      background: rgba(15,23,42,0.38); border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(15,23,42,0.32); border: 1px solid rgba(255,255,255,0.14);
       border-radius: 999px; padding: 5px 9px; font-size: 10px; color: #e2e8f0;
     }
     .drawer {
       pointer-events: auto; margin-top: 8px;
-      width: min(260px, 92%);
-      background: rgba(15,23,42,0.48); border: 1px solid rgba(255,255,255,0.18);
-      border-radius: 14px; padding: 10px; display: none; backdrop-filter: blur(6px);
+      width: min(275px, 94%);
+      background: rgba(15,23,42,0.38); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 14px; padding: 10px; display: none; backdrop-filter: blur(4px);
     }
     .drawer.open { display: block; }
     .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .ipd-box {
+    .ctrl-box {
       margin-top: 8px; display: flex; align-items: center; gap: 6px;
-      background: rgba(15,23,42,0.42); border-radius: 10px; padding: 6px 8px; font-size: 10px;
+      background: rgba(15,23,42,0.34); border-radius: 10px; padding: 6px 8px; font-size: 10px;
     }
     .scan-card {
       position: absolute; left: var(--safe-left); bottom: var(--safe-bottom);
       max-width: min(280px, 90%);
-      background: rgba(15,23,42,0.48); border: 1px solid rgba(56,189,248,0.45);
+      background: rgba(15,23,42,0.38); border: 1px solid rgba(56,189,248,0.42);
       border-radius: 12px; padding: 7px 10px; font-size: 11px; display: none;
-      backdrop-filter: blur(6px);
+      backdrop-filter: blur(4px);
     }
     .scan-card.visible { display: block; }
+    #hand-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 35; pointer-events: none;
+    }
   </style>
 </head>
 <body>
   <video id="cam-video" playsinline muted></video>
-  <canvas id="ar-canvas"></canvas>
+  <canvas id="bg-canvas"></canvas>
   <div id="sbs-divider"></div>
 
   <div id="hud-layer">
     <div id="eye-hud-left" class="eye-hud"></div>
     <div id="eye-hud-right" class="eye-hud"></div>
   </div>
+  <canvas id="hand-canvas"></canvas>
 
   <template id="hud-template">
     <div class="hud-top">
@@ -93,10 +98,16 @@
         <button class="btn active" data-action="hand" data-role="hand" type="button">Mano: ON</button>
         <button class="btn" data-action="scan" type="button">Escanear</button>
         <button class="btn" data-action="sbs" data-role="sbs" type="button">SBS: OFF</button>
+        <button class="btn" data-action="mode" data-role="mode" type="button">Modo: Tiempo</button>
         <button class="btn" data-action="full" data-role="full" type="button">Pantalla completa</button>
-        <button class="btn" data-action="clear" type="button">Limpiar</button>
+        <button class="btn" data-action="clear" type="button" style="grid-column: span 2;">Limpiar escaneos</button>
       </div>
-      <div class="ipd-box">
+      <div class="ctrl-box">
+        <span>Tiempo</span>
+        <input type="range" min="1" max="5" step="0.5" value="3" data-role="hold-time" style="flex:1;" />
+        <span data-role="hold-val">3.0s</span>
+      </div>
+      <div class="ctrl-box">
         <span>IPD</span>
         <input type="range" min="-40" max="40" value="0" data-role="ipd" style="flex:1;" />
         <span data-role="ipd-val">0 px</span>
@@ -104,7 +115,7 @@
     </aside>
     <div class="scan-card" data-role="scan-card">
       <div data-role="scan-title" style="font-weight:700;color:#7dd3fc;">Sin escaneo</div>
-      <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Sostén 3s en Escanear.</div>
+      <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Usa Tiempo o Pellizco.</div>
     </div>
   </template>
 
@@ -114,11 +125,12 @@
       [0, 5], [5, 6], [6, 7], [7, 8]
     ];
     const TWO_FINGER_JOINTS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-    const HOLD_SECONDS = 3.0;
 
     const video = document.getElementById('cam-video');
-    const canvas = document.getElementById('ar-canvas');
-    const ctx = canvas.getContext('2d');
+    const bgCanvas = document.getElementById('bg-canvas');
+    const bgCtx = bgCanvas.getContext('2d');
+    const handCanvas = document.getElementById('hand-canvas');
+    const handCtx = handCanvas.getContext('2d');
     const divider = document.getElementById('sbs-divider');
     const tpl = document.getElementById('hud-template');
     const eyeLeft = document.getElementById('eye-hud-left');
@@ -139,11 +151,13 @@
     const scanSampleCtx = scanSampleCanvas.getContext('2d');
 
     const scans = [];
-    let latestLandmarks = null;
+    let smoothLandmarks = null;
     let handEnabled = true;
     let running = false;
     let sbsEnabled = false;
     let drawerOpen = false;
+    let selectMode = 'time'; // 'time' | 'pinch'
+    let holdSeconds = 3.0;
     let ipdShift = 0;
     let sending = false;
     let lastTime = performance.now();
@@ -151,12 +165,16 @@
     let holdKey = null;
     let holdTimer = 0;
     let holdCooldown = 0;
+    let pinchArmed = true;
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const w = window.innerWidth, h = window.innerHeight;
+      for (const [c, ctx] of [[bgCanvas, bgCtx], [handCanvas, handCtx]]) {
+        c.width = Math.floor(w * dpr);
+        c.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
     }
     window.addEventListener('resize', resize);
     resize();
@@ -167,12 +185,27 @@
     hands.setOptions({
       maxNumHands: 1,
       modelComplexity: 0,
-      minDetectionConfidence: 0.6,
-      minTrackingConfidence: 0.5
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
     });
     hands.onResults((res) => {
       if (!handEnabled) return;
-      latestLandmarks = (res.multiHandLandmarks && res.multiHandLandmarks[0]) || null;
+      const raw = res.multiHandLandmarks && res.multiHandLandmarks[0];
+      if (!raw) { smoothLandmarks = null; return; }
+      if (!smoothLandmarks) {
+        smoothLandmarks = raw.map((p) => ({ x: p.x, y: p.y, z: p.z || 0 }));
+        return;
+      }
+      const alpha = 0.42;
+      for (let i = 0; i < raw.length; i++) {
+        const prev = smoothLandmarks[i];
+        const curr = raw[i];
+        const dx = curr.x - prev.x, dy = curr.y - prev.y;
+        if (Math.hypot(dx, dy) > 0.28) continue; // descarta pico anómalo
+        prev.x += dx * alpha;
+        prev.y += dy * alpha;
+        prev.z += ((curr.z || 0) - prev.z) * alpha;
+      }
     });
 
     function syncHud() {
@@ -189,10 +222,16 @@
         sbsBtn.textContent = sbsEnabled ? 'SBS: ON' : 'SBS: OFF';
         sbsBtn.classList.toggle('active', sbsEnabled);
 
+        const modeBtn = eye.querySelector('[data-role="mode"]');
+        modeBtn.textContent = selectMode === 'time' ? 'Modo: Tiempo' : 'Modo: Pellizco';
+        modeBtn.classList.toggle('active', selectMode === 'pinch');
+
         const fullBtn = eye.querySelector('[data-role="full"]');
         fullBtn.textContent = fullActive ? 'Salir full' : 'Pantalla completa';
         fullBtn.classList.toggle('active', fullActive);
 
+        eye.querySelector('[data-role="hold-time"]').value = holdSeconds;
+        eye.querySelector('[data-role="hold-val"]').textContent = `${holdSeconds.toFixed(1)}s`;
         eye.querySelector('[data-role="ipd"]').value = ipdShift;
         eye.querySelector('[data-role="ipd-val"]').textContent = `${ipdShift} px`;
 
@@ -252,18 +291,18 @@
     }
 
     async function runAction(action, scanIdx = null) {
-      if (action === 'settings') {
-        drawerOpen = !drawerOpen;
-      } else if (action === 'start') {
-        await startCamera();
-      } else if (action === 'hand') {
+      if (action === 'settings') drawerOpen = !drawerOpen;
+      else if (action === 'start') await startCamera();
+      else if (action === 'hand') {
         handEnabled = !handEnabled;
-        if (!handEnabled) { latestLandmarks = null; holdKey = null; holdTimer = 0; }
+        if (!handEnabled) { smoothLandmarks = null; holdKey = null; holdTimer = 0; }
       } else if (action === 'scan') {
-        const pt = (handEnabled && latestLandmarks && latestLandmarks[8]) ? latestLandmarks[8] : { x: 0.5, y: 0.5 };
+        const pt = (handEnabled && smoothLandmarks && smoothLandmarks[8]) ? smoothLandmarks[8] : { x: 0.5, y: 0.5 };
         describeRegion(pt.x, pt.y);
-      } else if (action === 'sbs') {
-        sbsEnabled = !sbsEnabled;
+      } else if (action === 'sbs') sbsEnabled = !sbsEnabled;
+      else if (action === 'mode') {
+        selectMode = selectMode === 'time' ? 'pinch' : 'time';
+        holdKey = null; holdTimer = 0;
       } else if (action === 'full') {
         try {
           if (!document.fullscreenElement && !document.webkitFullscreenElement) {
@@ -275,9 +314,8 @@
             else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
           }
         } catch (_) {}
-      } else if (action === 'clear') {
-        scans.length = 0;
-      } else if (action === 'select-scan' && scanIdx !== null && scans[scanIdx]) {
+      } else if (action === 'clear') scans.length = 0;
+      else if (action === 'select-scan' && scanIdx !== null && scans[scanIdx]) {
         const chosen = scans.splice(scanIdx, 1)[0];
         scans.push(chosen);
       }
@@ -290,6 +328,10 @@
           e.stopPropagation();
           runAction(el.dataset.action);
         });
+      });
+      eye.querySelector('[data-role="hold-time"]').addEventListener('input', (e) => {
+        holdSeconds = parseFloat(e.target.value) || 3.0;
+        syncHud();
       });
       eye.querySelector('[data-role="ipd"]').addEventListener('input', (e) => {
         ipdShift = parseInt(e.target.value, 10) || 0;
@@ -310,28 +352,11 @@
       }
     }
 
-    function drawTwoFingers2D(lms, x0, eyeW, h, offsetX) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
-      ctx.lineWidth = 2.2;
-      for (const [a, b] of TWO_FINGER_CONNECTIONS) {
-        const la = lms[a], lb = lms[b];
-        if (!la || !lb) continue;
-        ctx.beginPath();
-        ctx.moveTo(x0 + la.x * eyeW + offsetX, la.y * h);
-        ctx.lineTo(x0 + lb.x * eyeW + offsetX, lb.y * h);
-        ctx.stroke();
-      }
-      for (const idx of TWO_FINGER_JOINTS) {
-        const lm = lms[idx];
-        if (!lm) continue;
-        const isTip = idx === 4 || idx === 8;
-        ctx.beginPath();
-        ctx.arc(x0 + lm.x * eyeW + offsetX, lm.y * h, isTip ? 5 : 3, 0, Math.PI * 2);
-        ctx.fillStyle = isTip ? 'rgba(52,211,153,0.75)' : 'rgba(248,250,252,0.55)';
-        ctx.fill();
-      }
-      ctx.restore();
+    function isPinchTouching(lms) {
+      if (!lms || !lms[4] || !lms[8]) return false;
+      const palm = Math.max(0.05, Math.hypot(lms[0].x - lms[9].x, lms[0].y - lms[9].y));
+      const pinchDist = Math.hypot(lms[4].x - lms[8].x, lms[4].y - lms[8].y);
+      return (pinchDist / palm) < 0.34;
     }
 
     function findHoldTarget(indexPt, w, h) {
@@ -361,45 +386,76 @@
       return null;
     }
 
-    function drawEye(x0, eyeW, h, offsetX) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, 0, eyeW, h);
-      ctx.clip();
+    function drawBgEye(x0, eyeW, h, offsetX) {
+      bgCtx.save();
+      bgCtx.beginPath();
+      bgCtx.rect(x0, 0, eyeW, h);
+      bgCtx.clip();
 
-      if (running && video.readyState >= 2) ctx.drawImage(video, x0, 0, eyeW, h);
-      else { ctx.fillStyle = '#0b1120'; ctx.fillRect(x0, 0, eyeW, h); }
+      if (running && video.readyState >= 2) bgCtx.drawImage(video, x0, 0, eyeW, h);
+      else { bgCtx.fillStyle = '#0b1120'; bgCtx.fillRect(x0, 0, eyeW, h); }
 
       scans.forEach((s, idx) => {
         const sx = x0 + s.nx * eyeW + offsetX, sy = s.ny * h;
-        ctx.strokeStyle = 'rgba(245,158,11,0.72)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(sx - 26, sy - 26, 52, 52);
-        ctx.fillStyle = 'rgba(15,23,42,0.45)';
-        ctx.fillRect(sx - 36, sy - 44, 72, 16);
-        ctx.fillStyle = '#fde68a';
-        ctx.font = '600 10px system-ui';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`SCAN ${idx + 1}`, sx, sy - 36);
+        bgCtx.strokeStyle = 'rgba(245,158,11,0.55)';
+        bgCtx.lineWidth = 1.8;
+        bgCtx.strokeRect(sx - 26, sy - 26, 52, 52);
+        bgCtx.fillStyle = 'rgba(15,23,42,0.35)';
+        bgCtx.fillRect(sx - 36, sy - 44, 72, 16);
+        bgCtx.fillStyle = 'rgba(253,230,138,0.85)';
+        bgCtx.font = '600 10px system-ui';
+        bgCtx.textAlign = 'center';
+        bgCtx.textBaseline = 'middle';
+        bgCtx.fillText(`SCAN ${idx + 1}`, sx, sy - 36);
       });
+      bgCtx.restore();
+    }
 
-      if (handEnabled && latestLandmarks) {
-        const idx = latestLandmarks[8];
-        const ix = x0 + idx.x * eyeW + offsetX;
-        const iy = idx.y * h;
-        drawTwoFingers2D(latestLandmarks, x0, eyeW, h, offsetX);
+    function drawHandEye(x0, eyeW, h, offsetX, touching) {
+      if (!handEnabled || !smoothLandmarks) return;
+      handCtx.save();
+      handCtx.beginPath();
+      handCtx.rect(x0, 0, eyeW, h);
+      handCtx.clip();
 
-        if (holdTimer > 0 && holdCooldown <= 0) {
-          const pct = Math.min(holdTimer / HOLD_SECONDS, 1);
-          ctx.beginPath();
-          ctx.arc(ix, iy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
-          ctx.strokeStyle = 'rgba(52,211,153,0.92)';
-          ctx.lineWidth = 4;
-          ctx.stroke();
-        }
+      handCtx.strokeStyle = touching ? 'rgba(52,211,153,0.62)' : 'rgba(56,189,248,0.46)';
+      handCtx.lineWidth = 2.4;
+      for (const [a, b] of TWO_FINGER_CONNECTIONS) {
+        const la = smoothLandmarks[a], lb = smoothLandmarks[b];
+        if (!la || !lb) continue;
+        handCtx.beginPath();
+        handCtx.moveTo(x0 + la.x * eyeW + offsetX, la.y * h);
+        handCtx.lineTo(x0 + lb.x * eyeW + offsetX, lb.y * h);
+        handCtx.stroke();
       }
-      ctx.restore();
+
+      for (const idx of TWO_FINGER_JOINTS) {
+        const lm = smoothLandmarks[idx];
+        if (!lm) continue;
+        const isTip = idx === 4 || idx === 8;
+        handCtx.beginPath();
+        handCtx.arc(x0 + lm.x * eyeW + offsetX, lm.y * h, isTip ? 5.5 : 3.2, 0, Math.PI * 2);
+        handCtx.fillStyle = isTip ? 'rgba(52,211,153,0.65)' : 'rgba(248,250,252,0.42)';
+        handCtx.fill();
+      }
+
+      const ix = x0 + smoothLandmarks[8].x * eyeW + offsetX;
+      const iy = smoothLandmarks[8].y * h;
+      if (selectMode === 'time' && holdTimer > 0 && holdCooldown <= 0) {
+        const pct = Math.min(holdTimer / holdSeconds, 1);
+        handCtx.beginPath();
+        handCtx.arc(ix, iy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        handCtx.strokeStyle = 'rgba(52,211,153,0.75)';
+        handCtx.lineWidth = 3.5;
+        handCtx.stroke();
+      } else if (selectMode === 'pinch' && touching) {
+        handCtx.beginPath();
+        handCtx.arc(ix, iy, 16, 0, Math.PI * 2);
+        handCtx.strokeStyle = 'rgba(52,211,153,0.72)';
+        handCtx.lineWidth = 2.5;
+        handCtx.stroke();
+      }
+      handCtx.restore();
     }
 
     function loop(now) {
@@ -407,35 +463,48 @@
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
       const w = window.innerWidth, h = window.innerHeight;
-      ctx.clearRect(0, 0, w, h);
+      bgCtx.clearRect(0, 0, w, h);
+      handCtx.clearRect(0, 0, w, h);
 
       if (running && handEnabled) pumpHands();
       if (holdCooldown > 0) holdCooldown -= dt;
 
-      let statusText = running ? (handEnabled ? 'Mano ON · 3s' : 'Mano OFF') : 'Trasera lista';
+      let statusText = running ? (handEnabled ? `Mano ON · ${selectMode === 'time' ? holdSeconds.toFixed(1) + 's' : 'Pellizco'}` : 'Mano OFF') : 'Trasera lista';
       let activeKey = null;
+      let touching = false;
 
-      if (handEnabled && latestLandmarks && holdCooldown <= 0) {
-        const target = findHoldTarget(latestLandmarks[8], w, h);
+      if (handEnabled && smoothLandmarks && holdCooldown <= 0) {
+        touching = isPinchTouching(smoothLandmarks);
+        const target = findHoldTarget(smoothLandmarks[8], w, h);
+
         if (target) {
           activeKey = target.key;
-          if (holdKey === target.key) holdTimer += dt;
-          else { holdKey = target.key; holdTimer = dt; }
-          const rem = Math.max(0, HOLD_SECONDS - holdTimer).toFixed(1);
-          statusText = `${target.label}: ${rem}s`;
-          if (holdTimer >= HOLD_SECONDS) {
-            holdTimer = 0;
-            holdKey = null;
-            holdCooldown = 0.8;
-            runAction(target.action, target.scanIdx);
+          if (selectMode === 'time') {
+            if (holdKey === target.key) holdTimer += dt;
+            else { holdKey = target.key; holdTimer = dt; }
+            statusText = `${target.label}: ${Math.max(0, holdSeconds - holdTimer).toFixed(1)}s`;
+            if (holdTimer >= holdSeconds) {
+              holdTimer = 0; holdKey = null; holdCooldown = 0.8;
+              runAction(target.action, target.scanIdx);
+            }
+          } else {
+            statusText = touching ? `Pellizco: ${target.label}` : `Sobre ${target.label}`;
+            if (touching && pinchArmed) {
+              pinchArmed = false;
+              holdCooldown = 0.65;
+              runAction(target.action, target.scanIdx);
+            }
+            if (!touching) pinchArmed = true;
           }
         } else {
           holdKey = null;
           holdTimer = Math.max(0, holdTimer - dt * 2);
+          if (!touching) pinchArmed = true;
         }
       } else {
         holdKey = null;
         holdTimer = Math.max(0, holdTimer - dt * 2);
+        pinchArmed = true;
       }
 
       for (const eye of eyes) {
@@ -447,10 +516,13 @@
 
       if (sbsEnabled) {
         const half = Math.floor(w / 2);
-        drawEye(0, half, h, -ipdShift);
-        drawEye(half, w - half, h, ipdShift);
+        drawBgEye(0, half, h, -ipdShift);
+        drawBgEye(half, w - half, h, ipdShift);
+        drawHandEye(0, half, h, -ipdShift, touching);
+        drawHandEye(half, w - half, h, ipdShift, touching);
       } else {
-        drawEye(0, w, h, 0);
+        drawBgEye(0, w, h, 0);
+        drawHandEye(0, w, h, 0, touching);
       }
     }
     requestAnimationFrame(loop);
