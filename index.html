@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR 2 Dedos · Escáner Directo + SBS</title>
+  <title>AR 2 Dedos · Escáner Central + Linterna</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
@@ -43,6 +43,7 @@
     .btn.primary { background: rgba(14,165,233,0.62); border-color: rgba(125,211,252,0.5); }
     .btn.active { background: rgba(16,185,129,0.62); border-color: rgba(110,231,183,0.55); }
     .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.9); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 
     .pill {
       background: rgba(15,23,42,0.32); border: 1px solid rgba(255,255,255,0.14);
@@ -59,23 +60,34 @@
       margin-top: 8px; display: flex; align-items: center; gap: 6px;
       background: rgba(15,23,42,0.34); border-radius: 10px; padding: 6px 8px; font-size: 10px;
     }
-    .quick-scan {
+    .bottom-actions {
       position: absolute; left: var(--safe-left); bottom: var(--safe-bottom);
-      z-index: 2; padding: 9px 14px; font-size: 12px;
+      display: flex; align-items: center; gap: 8px; z-index: 2;
+    }
+    .quick-scan {
+      padding: 9px 14px; font-size: 12px;
       background: rgba(14,165,233,0.56); border-color: rgba(125,211,252,0.55);
     }
+    .torch-btn {
+      padding: 9px 12px; font-size: 12px;
+    }
     .scan-card {
-      position: absolute; left: var(--safe-left); bottom: calc(var(--safe-bottom) + 46px);
-      width: min(300px, 92%);
-      display: none; gap: 9px; align-items: center;
-      background: rgba(15,23,42,0.44); border: 1px solid rgba(56,189,248,0.45);
-      border-radius: 12px; padding: 8px; font-size: 11px; backdrop-filter: blur(5px);
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(340px, 90%);
+      display: none; gap: 10px; align-items: center;
+      background: rgba(15,23,42,0.52); border: 1px solid rgba(56,189,248,0.5);
+      border-radius: 14px; padding: 10px; font-size: 12px; backdrop-filter: blur(6px);
+      pointer-events: auto;
     }
     .scan-card.visible { display: flex; }
     .scan-thumb {
-      width: 78px; height: 58px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+      width: 96px; height: 72px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
       border: 1px solid rgba(255,255,255,0.28);
-      filter: brightness(1.55) contrast(1.25);
+      filter: brightness(1.6) contrast(1.25);
+    }
+    .close-scan {
+      margin-left: auto; align-self: flex-start;
+      padding: 4px 8px; font-size: 12px; line-height: 1; border-radius: 8px;
     }
     #hand-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 35; pointer-events: none; }
   </style>
@@ -103,7 +115,7 @@
         <button class="btn" data-action="sbs" data-role="sbs" type="button">SBS: OFF</button>
         <button class="btn" data-action="mode" data-role="mode" type="button">Modo: Tiempo</button>
         <button class="btn" data-action="full" data-role="full" type="button">Pantalla completa</button>
-        <button class="btn" data-action="clear" type="button">Limpiar todo</button>
+        <button class="btn" data-action="clear" type="button">Limpiar escaneos</button>
       </div>
       <div class="ctrl-box">
         <span>Tiempo</span>
@@ -119,13 +131,17 @@
 
     <div class="scan-card" data-role="scan-card">
       <img class="scan-thumb" data-role="scan-thumb" alt="Captura" />
-      <div style="min-width:0;">
+      <div style="min-width:0;flex:1;">
         <div data-role="scan-title" style="font-weight:700;color:#7dd3fc;">Sin escaneo</div>
-        <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Pulsa Escanear.</div>
+        <div data-role="scan-desc" style="color:#f1f5f9;margin-top:3px;">Pulsa Escanear.</div>
       </div>
+      <button class="btn close-scan" data-action="close-scan" type="button" aria-label="Cerrar">✕</button>
     </div>
 
-    <button class="btn quick-scan" data-action="scan" type="button">Escanear</button>
+    <div class="bottom-actions">
+      <button class="btn quick-scan" data-action="scan" type="button">Escanear</button>
+      <button class="btn torch-btn" data-action="torch" data-role="torch" type="button" disabled>💡 OFF</button>
+    </div>
   </template>
 
   <script>
@@ -154,21 +170,25 @@
     const scanSampleCtx = scanSampleCanvas.getContext('2d');
 
     const thumbCanvas = document.createElement('canvas');
-    thumbCanvas.width = 96; thumbCanvas.height = 72;
+    thumbCanvas.width = 112; thumbCanvas.height = 84;
     const thumbCtx = thumbCanvas.getContext('2d');
 
-    const pinnedPoints = [];
     const scans = [];
     let smoothLandmarks = null;
     let handEnabled = true;
     let running = false;
     let sbsEnabled = false;
     let drawerOpen = false;
+    let scanCardVisible = false;
     let selectMode = 'time';
     let holdSeconds = 3.0;
     let ipdShift = 0;
     let sending = false;
     let lastTime = performance.now();
+
+    let currentTrack = null;
+    let torchSupported = false;
+    let torchOn = false;
 
     let holdKey = null, holdTimer = 0, holdCooldown = 0, pinchArmed = true;
 
@@ -217,13 +237,18 @@
         const fBtn = eye.querySelector('[data-role="full"]');
         fBtn.textContent = fullActive ? 'Salir full' : 'Pantalla completa';
         fBtn.classList.toggle('active', fullActive);
+        const tBtn = eye.querySelector('[data-role="torch"]');
+        tBtn.disabled = !torchSupported;
+        tBtn.textContent = torchOn ? '💡 ON' : '💡 OFF';
+        tBtn.classList.toggle('active', torchOn);
+
         eye.querySelector('[data-role="hold-time"]').value = holdSeconds;
         eye.querySelector('[data-role="hold-val"]').textContent = `${holdSeconds.toFixed(1)}s`;
         eye.querySelector('[data-role="ipd"]').value = ipdShift;
         eye.querySelector('[data-role="ipd-val"]').textContent = `${ipdShift} px`;
 
         const card = eye.querySelector('[data-role="scan-card"]');
-        card.classList.toggle('visible', Boolean(last));
+        card.classList.toggle('visible', Boolean(last && scanCardVisible));
         if (last) {
           eye.querySelector('[data-role="scan-title"]').textContent = last.title;
           eye.querySelector('[data-role="scan-desc"]').textContent = last.desc;
@@ -239,21 +264,42 @@
     async function startCamera() {
       try {
         if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+        torchSupported = false;
+        torchOn = false;
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
         video.srcObject = stream;
         await video.play();
+        currentTrack = stream.getVideoTracks()[0] || null;
+        if (currentTrack && typeof currentTrack.getCapabilities === 'function') {
+          const caps = currentTrack.getCapabilities();
+          torchSupported = Boolean(caps && caps.torch);
+        }
         running = true;
-      } catch (_) { running = false; }
+        syncHud();
+      } catch (_) {
+        running = false;
+        syncHud();
+      }
+    }
+
+    async function toggleTorch() {
+      if (!currentTrack || !torchSupported) return;
+      try {
+        const next = !torchOn;
+        await currentTrack.applyConstraints({ advanced: [{ torch: next }] });
+        torchOn = next;
+        syncHud();
+      } catch (_) {}
     }
 
     function captureScan(nx, ny) {
       let label = 'Objeto en escena', desc = 'Captura local sin red.', thumb = '';
       if (running && video.readyState >= 2) {
         const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-        const boxW = Math.max(40, vw * 0.36), boxH = Math.max(40, vh * 0.36);
+        const boxW = Math.max(48, vw * 0.42), boxH = Math.max(48, vh * 0.42);
         const sx = Math.max(0, Math.min(vw - boxW, nx * vw - boxW / 2));
         const sy = Math.max(0, Math.min(vh - boxH, ny * vh - boxH / 2));
 
@@ -273,22 +319,26 @@
         else { label = 'Elemento neutro'; desc = `Brillo ${Math.round(lA)} · relieve ${Math.round(c)}.`; }
 
         thumbCtx.save();
-        thumbCtx.filter = 'brightness(1.55) contrast(1.25)';
+        thumbCtx.filter = 'brightness(1.6) contrast(1.25)';
         thumbCtx.drawImage(video, sx, sy, boxW, boxH, 0, 0, thumbCanvas.width, thumbCanvas.height);
         thumbCtx.restore();
-        thumb = thumbCanvas.toDataURL('image/jpeg', 0.72);
+        thumb = thumbCanvas.toDataURL('image/jpeg', 0.75);
       }
       scans.push({ nx, ny, title: `SCAN ${scans.length + 1}: ${label}`, desc, thumb });
+      scanCardVisible = true;
       syncHud();
     }
 
     async function runAction(action, idx = null) {
       if (action === 'settings') drawerOpen = !drawerOpen;
       else if (action === 'start') await startCamera();
+      else if (action === 'torch') await toggleTorch();
       else if (action === 'hand') { handEnabled = !handEnabled; if (!handEnabled) { smoothLandmarks = null; holdTimer = 0; } }
       else if (action === 'scan') {
         const pt = (handEnabled && smoothLandmarks && smoothLandmarks[8]) ? smoothLandmarks[8] : { x: 0.5, y: 0.5 };
         captureScan(pt.x, pt.y);
+      } else if (action === 'close-scan') {
+        scanCardVisible = false;
       } else if (action === 'sbs') sbsEnabled = !sbsEnabled;
       else if (action === 'mode') { selectMode = selectMode === 'time' ? 'pinch' : 'time'; holdTimer = 0; }
       else if (action === 'full') {
@@ -302,20 +352,17 @@
             else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
           }
         } catch (_) {}
-      } else if (action === 'clear') { pinnedPoints.length = 0; scans.length = 0; }
+      } else if (action === 'clear') { scans.length = 0; scanCardVisible = false; }
       else if (action === 'select-scan' && idx !== null && scans[idx]) {
         const chosen = scans.splice(idx, 1)[0];
         scans.push(chosen);
+        scanCardVisible = true;
       }
       syncHud();
     }
 
-    bgCanvas.addEventListener('pointerdown', (e) => {
-      if (drawerOpen) { drawerOpen = false; syncHud(); return; }
-      const w = window.innerWidth, h = window.innerHeight;
-      const eyeW = sbsEnabled ? w / 2 : w;
-      const localX = sbsEnabled && e.clientX >= eyeW ? e.clientX - eyeW : e.clientX;
-      pinnedPoints.push({ nx: localX / eyeW, ny: e.clientY / h, label: `P${pinnedPoints.length + 1}` });
+    bgCanvas.addEventListener('pointerdown', () => {
+      if (drawerOpen) { drawerOpen = false; syncHud(); }
     });
 
     for (const eye of eyes) {
@@ -350,10 +397,13 @@
       for (const eye of eyes) {
         const targets = [
           eye.querySelector('[data-action="settings"]'),
-          eye.querySelector('.quick-scan')
+          eye.querySelector('[data-action="scan"]'),
+          eye.querySelector('[data-action="torch"]')
         ];
+        if (scanCardVisible) targets.push(eye.querySelector('[data-action="close-scan"]'));
         if (drawerOpen) targets.push(...eye.querySelectorAll('.drawer [data-action]'));
         for (const el of targets) {
+          if (!el || el.disabled) continue;
           const r = el.getBoundingClientRect();
           const l = sbsEnabled && r.left >= w / 2 ? r.left - w / 2 : r.left;
           const rr = sbsEnabled && r.right >= w / 2 ? r.right - w / 2 : r.right;
@@ -364,7 +414,7 @@
       }
       for (let i = 0; i < scans.length; i++) {
         const s = scans[i];
-        if (Math.hypot(s.nx * eyeW - sx, s.ny * h - sy) < 58) {
+        if (Math.hypot(s.nx * eyeW - sx, s.ny * h - sy) < 82) {
           return { key: `scan:${i}`, action: 'select-scan', idx: i, label: `SCAN ${i + 1}` };
         }
       }
@@ -377,30 +427,21 @@
       if (running && video.readyState >= 2) bgCtx.drawImage(video, x0, 0, eyeW, h);
       else { bgCtx.fillStyle = '#0b1120'; bgCtx.fillRect(x0, 0, eyeW, h); }
 
-      for (const pt of pinnedPoints) {
-        const px = x0 + pt.nx * eyeW + offsetX, py = pt.ny * h;
-        bgCtx.beginPath(); bgCtx.arc(px, py, 9, 0, Math.PI * 2);
-        bgCtx.fillStyle = 'rgba(16,185,129,0.52)'; bgCtx.fill();
-        bgCtx.lineWidth = 1.8; bgCtx.strokeStyle = 'rgba(255,255,255,0.75)'; bgCtx.stroke();
-        bgCtx.fillStyle = '#ecfdf5'; bgCtx.font = '700 10px system-ui'; bgCtx.textAlign = 'center';
-        bgCtx.fillText(pt.label, px, py - 14);
-      }
-
       scans.forEach((s, idx) => {
         const sx = x0 + s.nx * eyeW + offsetX, sy = s.ny * h;
-        const size = 110;
+        const size = 156;
         bgCtx.fillStyle = 'rgba(15,23,42,0.16)';
         bgCtx.fillRect(sx - size / 2, sy - size / 2, size, size);
-        bgCtx.strokeStyle = 'rgba(245,158,11,0.55)';
-        bgCtx.lineWidth = 2;
+        bgCtx.strokeStyle = 'rgba(245,158,11,0.58)';
+        bgCtx.lineWidth = 2.2;
         bgCtx.strokeRect(sx - size / 2, sy - size / 2, size, size);
-        bgCtx.fillStyle = 'rgba(15,23,42,0.42)';
-        bgCtx.fillRect(sx - 42, sy - size / 2 - 20, 84, 17);
+        bgCtx.fillStyle = 'rgba(15,23,42,0.45)';
+        bgCtx.fillRect(sx - 46, sy - size / 2 - 22, 92, 18);
         bgCtx.fillStyle = 'rgba(253,230,138,0.92)';
         bgCtx.font = '600 10px system-ui';
         bgCtx.textAlign = 'center';
         bgCtx.textBaseline = 'middle';
-        bgCtx.fillText(`SCAN ${idx + 1}`, sx, sy - size / 2 - 11);
+        bgCtx.fillText(`SCAN ${idx + 1}`, sx, sy - size / 2 - 13);
       });
       bgCtx.restore();
     }
