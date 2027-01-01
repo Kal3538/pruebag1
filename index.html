@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR 2 Dedos 2D — SBS + Fullscreen</title>
+  <title>AR 2 Dedos 2D + Escáner — SBS</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
@@ -32,7 +32,7 @@
     .btn {
       pointer-events: auto; border: 1px solid rgba(255,255,255,0.22);
       background: rgba(15,23,42,0.78); color: #f8fafc; border-radius: 12px;
-      padding: 8px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 8px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .btn.primary { background: #0ea5e9; color: #04131c; border-color: transparent; }
     .btn.active { background: #10b981; color: #052e16; border-color: transparent; }
@@ -40,6 +40,13 @@
       pointer-events: auto; background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.14);
       border-radius: 999px; padding: 6px 10px; font-size: 11px; color: #cbd5e1;
     }
+    #scan-card {
+      position: fixed; left: var(--safe-left); bottom: calc(var(--safe-bottom) + 56px);
+      max-width: min(320px, calc(100vw - var(--safe-left) - var(--safe-right)));
+      background: rgba(15,23,42,0.86); border: 1px solid rgba(56,189,248,0.45);
+      border-radius: 12px; padding: 8px 12px; font-size: 12px; z-index: 20; display: none;
+    }
+    #scan-card.visible { display: block; }
     #bottom-bar {
       position: fixed; bottom: var(--safe-bottom); left: var(--safe-left); right: var(--safe-right);
       display: flex; justify-content: center; align-items: center; gap: 10px;
@@ -61,10 +68,17 @@
     <div id="pill">Cámara trasera lista</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
       <button id="btn-start" class="btn primary" type="button">Iniciar</button>
+      <button id="btn-hand" class="btn active" type="button">Mano: ON</button>
+      <button id="btn-scan" class="btn" type="button">Escanear</button>
       <button id="btn-sbs" class="btn" type="button">SBS: OFF</button>
       <button id="btn-full" class="btn" type="button">Pantalla completa</button>
       <button id="btn-clear" class="btn" type="button">Limpiar</button>
     </div>
+  </div>
+
+  <div id="scan-card">
+    <div id="scan-title" style="font-weight:700;color:#38bdf8;">Sin escaneo</div>
+    <div id="scan-desc" style="color:#e2e8f0;margin-top:2px;">Apunta y pulsa Escanear.</div>
   </div>
 
   <div id="bottom-bar">
@@ -74,7 +88,7 @@
       <span id="ipd-val">0 px</span>
     </div>
     <div class="btn" style="pointer-events:none;font-size:11px;">
-      Pulgar + índice 2D · Pellizco = colocar · Toque = alternar
+      Pulgar + índice · Pellizco = botón · Escanear = ficha
     </div>
   </div>
 
@@ -90,8 +104,13 @@
     const ctx = canvas.getContext('2d');
     const divider = document.getElementById('sbs-divider');
     const pill = document.getElementById('pill');
+    const scanCard = document.getElementById('scan-card');
+    const scanTitle = document.getElementById('scan-title');
+    const scanDesc = document.getElementById('scan-desc');
 
     const btnStart = document.getElementById('btn-start');
+    const btnHand = document.getElementById('btn-hand');
+    const btnScan = document.getElementById('btn-scan');
     const btnSbs = document.getElementById('btn-sbs');
     const btnFull = document.getElementById('btn-full');
     const btnClear = document.getElementById('btn-clear');
@@ -103,8 +122,15 @@
     procCanvas.height = 240;
     const procCtx = procCanvas.getContext('2d');
 
+    const scanSampleCanvas = document.createElement('canvas');
+    scanSampleCanvas.width = 48;
+    scanSampleCanvas.height = 48;
+    const scanSampleCtx = scanSampleCanvas.getContext('2d');
+
     const buttons = [];
+    const scans = [];
     let latestLandmarks = null;
+    let handEnabled = true;
     let pinchHold = 0;
     let pinchCooldown = 0;
     let running = false;
@@ -132,6 +158,7 @@
       minTrackingConfidence: 0.5
     });
     hands.onResults((res) => {
+      if (!handEnabled) return;
       latestLandmarks = (res.multiHandLandmarks && res.multiHandLandmarks[0]) || null;
     });
 
@@ -155,8 +182,93 @@
       }
     }
 
+    function describeRegion(nx, ny) {
+      let label = 'Objeto en escena';
+      let desc = 'Captura local sin red. Revisa etiqueta o distancia.';
+
+      if (running && video.readyState >= 2) {
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 480;
+        const boxW = Math.max(24, vw * 0.22);
+        const boxH = Math.max(24, vh * 0.22);
+        const sx = Math.max(0, Math.min(vw - boxW, nx * vw - boxW / 2));
+        const sy = Math.max(0, Math.min(vh - boxH, ny * vh - boxH / 2));
+
+        scanSampleCtx.drawImage(video, sx, sy, boxW, boxH, 0, 0, 48, 48);
+        const data = scanSampleCtx.getImageData(0, 0, 48, 48).data;
+
+        let rSum = 0, gSum = 0, bSum = 0, count = 0, lumSum = 0, lumSq = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          rSum += r; gSum += g; bSum += b; lumSum += lum; lumSq += lum * lum;
+          count++;
+        }
+        const rAvg = rSum / count, gAvg = gSum / count, bAvg = bSum / count;
+        const lumAvg = lumSum / count;
+        const contrast = Math.sqrt(Math.max(0, lumSq / count - lumAvg * lumAvg));
+
+        if (lumAvg > 195) {
+          label = 'Superficie clara / luz';
+          desc = `Brillo alto (${Math.round(lumAvg)}) · posible etiqueta, papel o reflejo.`;
+        } else if (lumAvg < 55) {
+          label = 'Zona oscura / cavidad';
+          desc = `Baja luminancia (${Math.round(lumAvg)}) · sombra, carcasa o hueco.`;
+        } else if (rAvg - bAvg > 35 && rAvg > gAvg) {
+          label = 'Tono cálido';
+          desc = `Predomina rojo/ámbar · contraste ${Math.round(contrast)}.`;
+        } else if (bAvg - rAvg > 28) {
+          label = 'Tono frío / acabado';
+          desc = `Predomina azul/gris · posible metal, pantalla o plástico.`;
+        } else if (contrast > 48) {
+          label = 'Componente con relieve';
+          desc = `Alto contraste (${Math.round(contrast)}) · bordes o texto marcados.`;
+        } else {
+          label = 'Elemento neutro';
+          desc = `Tono equilibrado · brillo ${Math.round(lumAvg)}.`;
+        }
+      }
+
+      const item = {
+        nx, ny,
+        title: `SCAN ${scans.length + 1}: ${label}`,
+        desc
+      };
+      scans.push(item);
+      scanTitle.textContent = item.title;
+      scanDesc.textContent = item.desc;
+      scanCard.classList.add('visible');
+    }
+
     btnStart.addEventListener('click', startCamera);
-    btnClear.addEventListener('click', () => { buttons.length = 0; });
+
+    btnHand.addEventListener('click', () => {
+      handEnabled = !handEnabled;
+      btnHand.textContent = handEnabled ? 'Mano: ON' : 'Mano: OFF';
+      btnHand.classList.toggle('active', handEnabled);
+      if (!handEnabled) {
+        latestLandmarks = null;
+        pinchHold = 0;
+        pinchCooldown = 0;
+        if (running) pill.textContent = `Mano OFF · ${scans.length} scan`;
+      } else if (running) {
+        pill.textContent = 'Buscando mano...';
+      }
+    });
+
+    btnScan.addEventListener('click', () => {
+      if (handEnabled && latestLandmarks && latestLandmarks[8]) {
+        describeRegion(latestLandmarks[8].x, latestLandmarks[8].y);
+      } else {
+        describeRegion(0.5, 0.5);
+      }
+    });
+
+    btnClear.addEventListener('click', () => {
+      buttons.length = 0;
+      scans.length = 0;
+      scanCard.classList.remove('visible');
+    });
 
     btnSbs.addEventListener('click', () => {
       sbsEnabled = !sbsEnabled;
@@ -201,13 +313,20 @@
 
     canvas.addEventListener('pointerdown', (e) => {
       const { nx, ny } = toNormCoords(e.clientX, e.clientY);
+      const hitScan = scans.find((s) => Math.hypot(s.nx - nx, s.ny - ny) < 0.09);
+      if (hitScan) {
+        scanTitle.textContent = hitScan.title;
+        scanDesc.textContent = hitScan.desc;
+        scanCard.classList.add('visible');
+        return;
+      }
       const hit = buttons.find((b) => Math.hypot(b.nx - nx, b.ny - ny) < 0.08);
       if (hit) hit.active = !hit.active;
       else buttons.push({ nx, ny, active: false, label: `BTN ${buttons.length + 1}` });
     });
 
     async function pumpHands() {
-      if (running && !sending && video.readyState >= 2) {
+      if (running && handEnabled && !sending && video.readyState >= 2) {
         sending = true;
         procCtx.drawImage(video, 0, 0, procCanvas.width, procCanvas.height);
         try { await hands.send({ image: procCanvas }); } catch (_) {}
@@ -261,6 +380,28 @@
         ctx.fillRect(x0, 0, eyeW, h);
       }
 
+      // Retícula central de escaneo
+      const cx = x0 + eyeW * 0.5 + offsetX;
+      const cy = h * 0.5;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 32, cy - 32, 64, 64);
+
+      for (const s of scans) {
+        const sx = x0 + s.nx * eyeW + offsetX;
+        const sy = s.ny * h;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx - 28, sy - 28, 56, 56);
+        ctx.fillStyle = 'rgba(15,23,42,0.82)';
+        ctx.fillRect(sx - 44, sy - 48, 88, 18);
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '600 10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(s.title.split(':')[0], sx, sy - 39);
+      }
+
       for (const b of buttons) {
         const bx = x0 + b.nx * eyeW + offsetX;
         const by = b.ny * h;
@@ -278,7 +419,7 @@
         ctx.fillText(b.active ? 'ON' : b.label, bx, by);
       }
 
-      if (latestLandmarks) {
+      if (handEnabled && latestLandmarks) {
         const thumb = latestLandmarks[4];
         const index = latestLandmarks[8];
         const ix = x0 + index.x * eyeW + offsetX;
@@ -314,11 +455,11 @@
 
       const w = window.innerWidth, h = window.innerHeight;
       ctx.clearRect(0, 0, w, h);
-      if (running) pumpHands();
+      if (running && handEnabled) pumpHands();
       if (pinchCooldown > 0) pinchCooldown -= dt;
 
       let pinchEvent = false;
-      if (latestLandmarks) {
+      if (handEnabled && latestLandmarks) {
         const t = latestLandmarks[4], i = latestLandmarks[8];
         const pinching = Math.hypot(t.x - i.x, t.y - i.y) < 0.075;
         if (pinching && pinchCooldown <= 0) {
@@ -331,10 +472,10 @@
           pill.textContent = 'Pellizco...';
         } else {
           pinchHold = Math.max(0, pinchHold - dt * 2);
-          pill.textContent = `2 dedos OK · ${buttons.length} btn`;
+          pill.textContent = `2 dedos · ${scans.length} scan`;
         }
       } else if (running) {
-        pill.textContent = 'Buscando mano...';
+        pill.textContent = handEnabled ? `Buscando · ${scans.length} scan` : `Mano OFF · ${scans.length} scan`;
       }
 
       if (sbsEnabled) {
