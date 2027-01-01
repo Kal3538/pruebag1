@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR 2 Dedos 2D + Escáner — SBS Limpio</title>
+  <title>AR 2 Dedos · Hold 3s + SBS HUD</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
-      --safe-top: calc(env(safe-area-inset-top, 0px) + 10px);
-      --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
-      --safe-left: calc(env(safe-area-inset-left, 0px) + 14px);
-      --safe-right: calc(env(safe-area-inset-right, 0px) + 14px);
+      --safe-top: calc(env(safe-area-inset-top, 0px) + 8px);
+      --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+      --safe-left: calc(env(safe-area-inset-left, 0px) + 12px);
+      --safe-right: calc(env(safe-area-inset-right, 0px) + 12px);
     }
     * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -21,49 +21,55 @@
     #ar-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10; }
     #sbs-divider {
       position: fixed; top: 0; bottom: 0; left: 50%; width: 2px;
-      transform: translateX(-50%); background: rgba(255,255,255,0.28);
+      transform: translateX(-50%); background: rgba(255,255,255,0.22);
       display: none; pointer-events: none; z-index: 15;
     }
-    #hud {
-      position: fixed; top: var(--safe-top); left: var(--safe-left);
-      display: flex; align-items: center; gap: 8px;
-      z-index: 25; pointer-events: none;
+    #hud-layer {
+      position: fixed; inset: 0; z-index: 25; pointer-events: none;
     }
-    body.sbs-active #hud {
-      left: var(--safe-left);
+    .eye-hud {
+      position: absolute; top: 0; bottom: 0; width: 100%;
+      padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
     }
+    body.sbs-active .eye-hud { width: 50%; }
+    #eye-hud-right { display: none; left: 50%; }
+    body.sbs-active #eye-hud-right { display: block; }
+
+    .hud-top { display: flex; align-items: center; gap: 8px; }
     .btn {
       pointer-events: auto; border: 1px solid rgba(255,255,255,0.22);
-      background: rgba(15,23,42,0.82); color: #f8fafc; border-radius: 12px;
-      padding: 8px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+      background: rgba(15,23,42,0.44); color: #f8fafc; border-radius: 12px;
+      padding: 7px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+      backdrop-filter: blur(4px);
     }
-    .btn.primary { background: #0ea5e9; color: #04131c; border-color: transparent; }
-    .btn.active { background: #10b981; color: #052e16; border-color: transparent; }
-    .btn.hover-hand { outline: 2px solid #34d399; }
-    #pill {
-      pointer-events: auto; background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.14);
-      border-radius: 999px; padding: 6px 10px; font-size: 11px; color: #cbd5e1;
+    .btn.primary { background: rgba(14,165,233,0.68); color: #f8fafc; border-color: rgba(125,211,252,0.5); }
+    .btn.active { background: rgba(16,185,129,0.68); color: #ecfdf5; border-color: rgba(110,231,183,0.55); }
+    .btn.hover-hand { outline: 2px solid rgba(52,211,153,0.9); }
+
+    .pill {
+      background: rgba(15,23,42,0.38); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 999px; padding: 5px 9px; font-size: 10px; color: #e2e8f0;
     }
-    #settings-drawer {
-      position: fixed; top: calc(var(--safe-top) + 46px); left: var(--safe-left);
-      width: min(290px, calc(100vw - var(--safe-left) - var(--safe-right)));
-      background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.18);
-      border-radius: 16px; padding: 12px; z-index: 30; display: none;
-      backdrop-filter: blur(10px);
+    .drawer {
+      pointer-events: auto; margin-top: 8px;
+      width: min(260px, 92%);
+      background: rgba(15,23,42,0.48); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 14px; padding: 10px; display: none; backdrop-filter: blur(6px);
     }
-    #settings-drawer.open { display: block; }
-    .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .drawer.open { display: block; }
+    .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .ipd-box {
-      margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      background: rgba(30,41,59,0.75); border-radius: 10px; padding: 8px 10px; font-size: 11px;
+      margin-top: 8px; display: flex; align-items: center; gap: 6px;
+      background: rgba(15,23,42,0.42); border-radius: 10px; padding: 6px 8px; font-size: 10px;
     }
-    #scan-card {
-      position: fixed; left: var(--safe-left); bottom: var(--safe-bottom);
-      max-width: min(320px, calc(100vw - var(--safe-left) - var(--safe-right)));
-      background: rgba(15,23,42,0.88); border: 1px solid rgba(56,189,248,0.45);
-      border-radius: 12px; padding: 8px 12px; font-size: 12px; z-index: 20; display: none;
+    .scan-card {
+      position: absolute; left: var(--safe-left); bottom: var(--safe-bottom);
+      max-width: min(280px, 90%);
+      background: rgba(15,23,42,0.48); border: 1px solid rgba(56,189,248,0.45);
+      border-radius: 12px; padding: 7px 10px; font-size: 11px; display: none;
+      backdrop-filter: blur(6px);
     }
-    #scan-card.visible { display: block; }
+    .scan-card.visible { display: block; }
   </style>
 </head>
 <body>
@@ -71,31 +77,36 @@
   <canvas id="ar-canvas"></canvas>
   <div id="sbs-divider"></div>
 
-  <div id="hud">
-    <button id="btn-settings" class="btn" data-action="settings" type="button">Ajustes</button>
-    <div id="pill">Trasera lista</div>
+  <div id="hud-layer">
+    <div id="eye-hud-left" class="eye-hud"></div>
+    <div id="eye-hud-right" class="eye-hud"></div>
   </div>
 
-  <aside id="settings-drawer" aria-label="Ajustes">
-    <div class="drawer-grid">
-      <button id="btn-start" class="btn primary" data-action="start" type="button">Iniciar</button>
-      <button id="btn-hand" class="btn active" data-action="hand" type="button">Mano: ON</button>
-      <button id="btn-scan" class="btn" data-action="scan" type="button">Escanear</button>
-      <button id="btn-sbs" class="btn" data-action="sbs" type="button">SBS: OFF</button>
-      <button id="btn-full" class="btn" data-action="full" type="button">Pantalla completa</button>
-      <button id="btn-clear" class="btn" data-action="clear" type="button">Limpiar</button>
+  <template id="hud-template">
+    <div class="hud-top">
+      <button class="btn" data-action="settings" type="button">Ajustes</button>
+      <div class="pill" data-role="pill">Trasera lista</div>
     </div>
-    <div class="ipd-box">
-      <span>IPD</span>
-      <input id="ipd-slider" type="range" min="-40" max="40" value="0" style="flex:1;" />
-      <span id="ipd-val">0 px</span>
+    <aside class="drawer" data-role="drawer">
+      <div class="drawer-grid">
+        <button class="btn primary" data-action="start" type="button">Iniciar</button>
+        <button class="btn active" data-action="hand" data-role="hand" type="button">Mano: ON</button>
+        <button class="btn" data-action="scan" type="button">Escanear</button>
+        <button class="btn" data-action="sbs" data-role="sbs" type="button">SBS: OFF</button>
+        <button class="btn" data-action="full" data-role="full" type="button">Pantalla completa</button>
+        <button class="btn" data-action="clear" type="button">Limpiar</button>
+      </div>
+      <div class="ipd-box">
+        <span>IPD</span>
+        <input type="range" min="-40" max="40" value="0" data-role="ipd" style="flex:1;" />
+        <span data-role="ipd-val">0 px</span>
+      </div>
+    </aside>
+    <div class="scan-card" data-role="scan-card">
+      <div data-role="scan-title" style="font-weight:700;color:#7dd3fc;">Sin escaneo</div>
+      <div data-role="scan-desc" style="color:#f1f5f9;margin-top:2px;">Sostén 3s en Escanear.</div>
     </div>
-  </aside>
-
-  <div id="scan-card">
-    <div id="scan-title" style="font-weight:700;color:#38bdf8;">Sin escaneo</div>
-    <div id="scan-desc" style="color:#e2e8f0;margin-top:2px;">Apunta y pulsa Escanear.</div>
-  </div>
+  </template>
 
   <script>
     const TWO_FINGER_CONNECTIONS = [
@@ -103,26 +114,19 @@
       [0, 5], [5, 6], [6, 7], [7, 8]
     ];
     const TWO_FINGER_JOINTS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    const HOLD_SECONDS = 3.0;
 
     const video = document.getElementById('cam-video');
     const canvas = document.getElementById('ar-canvas');
     const ctx = canvas.getContext('2d');
     const divider = document.getElementById('sbs-divider');
-    const pill = document.getElementById('pill');
-    const drawer = document.getElementById('settings-drawer');
-    const scanCard = document.getElementById('scan-card');
-    const scanTitle = document.getElementById('scan-title');
-    const scanDesc = document.getElementById('scan-desc');
+    const tpl = document.getElementById('hud-template');
+    const eyeLeft = document.getElementById('eye-hud-left');
+    const eyeRight = document.getElementById('eye-hud-right');
 
-    const btnSettings = document.getElementById('btn-settings');
-    const btnStart = document.getElementById('btn-start');
-    const btnHand = document.getElementById('btn-hand');
-    const btnScan = document.getElementById('btn-scan');
-    const btnSbs = document.getElementById('btn-sbs');
-    const btnFull = document.getElementById('btn-full');
-    const btnClear = document.getElementById('btn-clear');
-    const ipdSlider = document.getElementById('ipd-slider');
-    const ipdVal = document.getElementById('ipd-val');
+    eyeLeft.appendChild(tpl.content.cloneNode(true));
+    eyeRight.appendChild(tpl.content.cloneNode(true));
+    const eyes = [eyeLeft, eyeRight];
 
     const procCanvas = document.createElement('canvas');
     procCanvas.width = 320;
@@ -134,17 +138,19 @@
     scanSampleCanvas.height = 48;
     const scanSampleCtx = scanSampleCanvas.getContext('2d');
 
-    const buttons = [];
     const scans = [];
     let latestLandmarks = null;
     let handEnabled = true;
-    let pinchHold = 0;
-    let pinchCooldown = 0;
     let running = false;
     let sbsEnabled = false;
+    let drawerOpen = false;
     let ipdShift = 0;
     let sending = false;
     let lastTime = performance.now();
+
+    let holdKey = null;
+    let holdTimer = 0;
+    let holdCooldown = 0;
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -169,6 +175,39 @@
       latestLandmarks = (res.multiHandLandmarks && res.multiHandLandmarks[0]) || null;
     });
 
+    function syncHud() {
+      const fullActive = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      for (const eye of eyes) {
+        eye.querySelector('[data-role="drawer"]').classList.toggle('open', drawerOpen);
+        eye.querySelector('[data-action="settings"]').classList.toggle('active', drawerOpen);
+
+        const handBtn = eye.querySelector('[data-role="hand"]');
+        handBtn.textContent = handEnabled ? 'Mano: ON' : 'Mano: OFF';
+        handBtn.classList.toggle('active', handEnabled);
+
+        const sbsBtn = eye.querySelector('[data-role="sbs"]');
+        sbsBtn.textContent = sbsEnabled ? 'SBS: ON' : 'SBS: OFF';
+        sbsBtn.classList.toggle('active', sbsEnabled);
+
+        const fullBtn = eye.querySelector('[data-role="full"]');
+        fullBtn.textContent = fullActive ? 'Salir full' : 'Pantalla completa';
+        fullBtn.classList.toggle('active', fullActive);
+
+        eye.querySelector('[data-role="ipd"]').value = ipdShift;
+        eye.querySelector('[data-role="ipd-val"]').textContent = `${ipdShift} px`;
+
+        const card = eye.querySelector('[data-role="scan-card"]');
+        const last = scans[scans.length - 1];
+        card.classList.toggle('visible', Boolean(last));
+        if (last) {
+          eye.querySelector('[data-role="scan-title"]').textContent = last.title;
+          eye.querySelector('[data-role="scan-desc"]').textContent = last.desc;
+        }
+      }
+      document.body.classList.toggle('sbs-active', sbsEnabled);
+      divider.style.display = sbsEnabled ? 'block' : 'none';
+    }
+
     async function startCamera() {
       try {
         if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
@@ -179,11 +218,8 @@
         video.srcObject = stream;
         await video.play();
         running = true;
-        btnStart.textContent = 'Trasera ON';
-        pill.textContent = 'Buscando mano...';
       } catch (_) {
         running = false;
-        pill.textContent = 'Sin cámara (usa toque)';
       }
     }
 
@@ -197,47 +233,37 @@
         const sy = Math.max(0, Math.min(vh - boxH, ny * vh - boxH / 2));
         scanSampleCtx.drawImage(video, sx, sy, boxW, boxH, 0, 0, 48, 48);
         const data = scanSampleCtx.getImageData(0, 0, 48, 48).data;
-        let rSum = 0, gSum = 0, bSum = 0, lumSum = 0, lumSq = 0, count = 0;
+        let rSum = 0, bSum = 0, lumSum = 0, lumSq = 0, count = 0;
         for (let i = 0; i < data.length; i += 4) {
           const r = data[i], g = data[i + 1], b = data[i + 2];
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          rSum += r; gSum += g; bSum += b; lumSum += lum; lumSq += lum * lum; count++;
+          rSum += r; bSum += b; lumSum += lum; lumSq += lum * lum; count++;
         }
         const rAvg = rSum / count, bAvg = bSum / count, lumAvg = lumSum / count;
         const contrast = Math.sqrt(Math.max(0, lumSq / count - lumAvg * lumAvg));
-        if (lumAvg > 195) { label = 'Superficie clara'; desc = `Brillo ${Math.round(lumAvg)} · posible etiqueta o reflejo.`; }
-        else if (lumAvg < 55) { label = 'Zona oscura'; desc = `Luminancia ${Math.round(lumAvg)} · sombra o carcasa.`; }
-        else if (rAvg - bAvg > 35) { label = 'Tono cálido'; desc = `Contraste ${Math.round(contrast)} · madera, cobre o aviso.`; }
+        if (lumAvg > 195) { label = 'Superficie clara'; desc = `Brillo ${Math.round(lumAvg)} · posible etiqueta.`; }
+        else if (lumAvg < 55) { label = 'Zona oscura'; desc = `Luminancia ${Math.round(lumAvg)} · sombra o hueco.`; }
+        else if (rAvg - bAvg > 35) { label = 'Tono cálido'; desc = `Contraste ${Math.round(contrast)} · madera o cobre.`; }
         else if (bAvg - rAvg > 28) { label = 'Tono frío'; desc = `Contraste ${Math.round(contrast)} · metal o pantalla.`; }
         else { label = 'Elemento neutro'; desc = `Brillo ${Math.round(lumAvg)} · relieve ${Math.round(contrast)}.`; }
       }
-      const item = { nx, ny, title: `SCAN ${scans.length + 1}: ${label}`, desc };
-      scans.push(item);
-      scanTitle.textContent = item.title;
-      scanDesc.textContent = item.desc;
-      scanCard.classList.add('visible');
+      scans.push({ nx, ny, title: `SCAN ${scans.length + 1}: ${label}`, desc });
+      syncHud();
     }
 
-    async function runAction(action) {
+    async function runAction(action, scanIdx = null) {
       if (action === 'settings') {
-        const open = drawer.classList.toggle('open');
-        btnSettings.classList.toggle('active', open);
+        drawerOpen = !drawerOpen;
       } else if (action === 'start') {
         await startCamera();
       } else if (action === 'hand') {
         handEnabled = !handEnabled;
-        btnHand.textContent = handEnabled ? 'Mano: ON' : 'Mano: OFF';
-        btnHand.classList.toggle('active', handEnabled);
-        if (!handEnabled) { latestLandmarks = null; pinchHold = 0; pinchCooldown = 0; }
+        if (!handEnabled) { latestLandmarks = null; holdKey = null; holdTimer = 0; }
       } else if (action === 'scan') {
         const pt = (handEnabled && latestLandmarks && latestLandmarks[8]) ? latestLandmarks[8] : { x: 0.5, y: 0.5 };
         describeRegion(pt.x, pt.y);
       } else if (action === 'sbs') {
         sbsEnabled = !sbsEnabled;
-        document.body.classList.toggle('sbs-active', sbsEnabled);
-        btnSbs.textContent = sbsEnabled ? 'SBS: ON' : 'SBS: OFF';
-        btnSbs.classList.toggle('active', sbsEnabled);
-        divider.style.display = sbsEnabled ? 'block' : 'none';
       } else if (action === 'full') {
         try {
           if (!document.fullscreenElement && !document.webkitFullscreenElement) {
@@ -250,70 +276,30 @@
           }
         } catch (_) {}
       } else if (action === 'clear') {
-        buttons.length = 0;
         scans.length = 0;
-        scanCard.classList.remove('visible');
+      } else if (action === 'select-scan' && scanIdx !== null && scans[scanIdx]) {
+        const chosen = scans.splice(scanIdx, 1)[0];
+        scans.push(chosen);
       }
+      syncHud();
     }
 
-    document.querySelectorAll('[data-action]').forEach((el) => {
-      el.addEventListener('click', () => runAction(el.dataset.action));
-    });
-
-    ipdSlider.addEventListener('input', (e) => {
-      ipdShift = parseInt(e.target.value, 10) || 0;
-      ipdVal.textContent = `${ipdShift} px`;
-    });
-
-    function syncFull() {
-      const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      btnFull.textContent = active ? 'Salir full' : 'Pantalla completa';
-      btnFull.classList.toggle('active', active);
-    }
-    document.addEventListener('fullscreenchange', syncFull);
-    document.addEventListener('webkitfullscreenchange', syncFull);
-
-    function toNormCoords(clientX, clientY) {
-      const w = window.innerWidth, h = window.innerHeight;
-      if (!sbsEnabled) return { nx: clientX / w, ny: clientY / h };
-      const half = w / 2;
-      const localX = clientX >= half ? clientX - half : clientX;
-      return { nx: localX / half, ny: clientY / h };
+    for (const eye of eyes) {
+      eye.querySelectorAll('[data-action]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          runAction(el.dataset.action);
+        });
+      });
+      eye.querySelector('[data-role="ipd"]').addEventListener('input', (e) => {
+        ipdShift = parseInt(e.target.value, 10) || 0;
+        syncHud();
+      });
     }
 
-    canvas.addEventListener('pointerdown', (e) => {
-      if (drawer.classList.contains('open')) {
-        drawer.classList.remove('open');
-        btnSettings.classList.remove('active');
-        return;
-      }
-      const { nx, ny } = toNormCoords(e.clientX, e.clientY);
-      const hitScan = scans.find((s) => Math.hypot(s.nx - nx, s.ny - ny) < 0.09);
-      if (hitScan) {
-        scanTitle.textContent = hitScan.title;
-        scanDesc.textContent = hitScan.desc;
-        scanCard.classList.add('visible');
-        return;
-      }
-      const hit = buttons.find((b) => Math.hypot(b.nx - nx, b.ny - ny) < 0.08);
-      if (hit) hit.active = !hit.active;
-      else buttons.push({ nx, ny, active: false, label: `BTN ${buttons.length + 1}` });
-    });
-
-    function checkHandDomHit(px, py) {
-      const targets = [btnSettings];
-      if (drawer.classList.contains('open')) {
-        targets.push(...drawer.querySelectorAll('[data-action]'));
-      }
-      let matched = null;
-      for (const el of targets) {
-        const r = el.getBoundingClientRect();
-        const inside = px >= r.left - 8 && px <= r.right + 8 && py >= r.top - 8 && py <= r.bottom + 8;
-        el.classList.toggle('hover-hand', inside);
-        if (inside) matched = el;
-      }
-      return matched;
-    }
+    document.addEventListener('fullscreenchange', syncHud);
+    document.addEventListener('webkitfullscreenchange', syncHud);
+    syncHud();
 
     async function pumpHands() {
       if (running && handEnabled && !sending && video.readyState >= 2) {
@@ -326,8 +312,8 @@
 
     function drawTwoFingers2D(lms, x0, eyeW, h, offsetX) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+      ctx.lineWidth = 2.2;
       for (const [a, b] of TWO_FINGER_CONNECTIONS) {
         const la = lms[a], lb = lms[b];
         if (!la || !lb) continue;
@@ -341,17 +327,41 @@
         if (!lm) continue;
         const isTip = idx === 4 || idx === 8;
         ctx.beginPath();
-        ctx.arc(x0 + lm.x * eyeW + offsetX, lm.y * h, isTip ? 5.5 : 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = isTip ? '#34d399' : '#f8fafc';
+        ctx.arc(x0 + lm.x * eyeW + offsetX, lm.y * h, isTip ? 5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = isTip ? 'rgba(52,211,153,0.75)' : 'rgba(248,250,252,0.55)';
         ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = '#0284c7';
-        ctx.stroke();
       }
       ctx.restore();
     }
 
-    function drawEye(x0, eyeW, h, offsetX, pinchEvent, domHitEl) {
+    function findHoldTarget(indexPt, w, h) {
+      const eyeW = sbsEnabled ? w / 2 : w;
+      const sx = indexPt.x * eyeW;
+      const sy = indexPt.y * h;
+
+      for (const eye of eyes) {
+        const targets = [eye.querySelector('[data-action="settings"]')];
+        if (drawerOpen) targets.push(...eye.querySelectorAll('.drawer [data-action]'));
+        for (const el of targets) {
+          const r = el.getBoundingClientRect();
+          const localLeft = sbsEnabled && r.left >= w / 2 ? r.left - w / 2 : r.left;
+          const localRight = sbsEnabled && r.right >= w / 2 ? r.right - w / 2 : r.right;
+          if (sx >= localLeft - 10 && sx <= localRight + 10 && sy >= r.top - 10 && sy <= r.bottom + 10) {
+            return { key: `btn:${el.dataset.action}`, action: el.dataset.action, scanIdx: null, label: el.textContent.trim() };
+          }
+        }
+      }
+
+      for (let idx = 0; idx < scans.length; idx++) {
+        const s = scans[idx];
+        if (Math.hypot(s.nx - indexPt.x, s.ny - indexPt.y) < 0.085) {
+          return { key: `scan:${idx}`, action: 'select-scan', scanIdx: idx, label: `SCAN ${idx + 1}` };
+        }
+      }
+      return null;
+    }
+
+    function drawEye(x0, eyeW, h, offsetX) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, 0, eyeW, h);
@@ -360,34 +370,33 @@
       if (running && video.readyState >= 2) ctx.drawImage(video, x0, 0, eyeW, h);
       else { ctx.fillStyle = '#0b1120'; ctx.fillRect(x0, 0, eyeW, h); }
 
-      for (const s of scans) {
+      scans.forEach((s, idx) => {
         const sx = x0 + s.nx * eyeW + offsetX, sy = s.ny * h;
-        ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2;
-        ctx.strokeRect(sx - 28, sy - 28, 56, 56);
-      }
-      for (const b of buttons) {
-        const bx = x0 + b.nx * eyeW + offsetX, by = b.ny * h;
-        ctx.beginPath(); ctx.arc(bx, by, 30, 0, Math.PI * 2);
-        ctx.fillStyle = b.active ? 'rgba(16,185,129,0.75)' : 'rgba(14,165,233,0.45)';
-        ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#f8fafc'; ctx.stroke();
-      }
+        ctx.strokeStyle = 'rgba(245,158,11,0.72)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx - 26, sy - 26, 52, 52);
+        ctx.fillStyle = 'rgba(15,23,42,0.45)';
+        ctx.fillRect(sx - 36, sy - 44, 72, 16);
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '600 10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`SCAN ${idx + 1}`, sx, sy - 36);
+      });
 
       if (handEnabled && latestLandmarks) {
-        const thumb = latestLandmarks[4], index = latestLandmarks[8];
-        const ix = x0 + index.x * eyeW + offsetX, iy = index.y * h;
-        const tx = x0 + thumb.x * eyeW + offsetX, ty = thumb.y * h;
+        const idx = latestLandmarks[8];
+        const ix = x0 + idx.x * eyeW + offsetX;
+        const iy = idx.y * h;
         drawTwoFingers2D(latestLandmarks, x0, eyeW, h, offsetX);
 
-        const pinching = Math.hypot(tx - ix, ty - iy) < Math.min(eyeW, h) * 0.07;
-        if (pinching && pinchCooldown <= 0) {
+        if (holdTimer > 0 && holdCooldown <= 0) {
+          const pct = Math.min(holdTimer / HOLD_SECONDS, 1);
           ctx.beginPath();
-          ctx.arc(ix, iy, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(pinchHold / 0.45, 1));
-          ctx.strokeStyle = '#34d399'; ctx.lineWidth = 4; ctx.stroke();
-        }
-        if (pinchEvent && !domHitEl) {
-          const hit = buttons.find((b) => Math.hypot(b.nx - index.x, b.ny - index.y) < 0.085);
-          if (hit) hit.active = !hit.active;
-          else buttons.push({ nx: index.x, ny: index.y, active: false, label: `BTN ${buttons.length + 1}` });
+          ctx.arc(ix, iy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+          ctx.strokeStyle = 'rgba(52,211,153,0.92)';
+          ctx.lineWidth = 4;
+          ctx.stroke();
         }
       }
       ctx.restore();
@@ -399,43 +408,49 @@
       lastTime = now;
       const w = window.innerWidth, h = window.innerHeight;
       ctx.clearRect(0, 0, w, h);
+
       if (running && handEnabled) pumpHands();
-      if (pinchCooldown > 0) pinchCooldown -= dt;
+      if (holdCooldown > 0) holdCooldown -= dt;
 
-      let pinchEvent = false;
-      let domHitEl = null;
+      let statusText = running ? (handEnabled ? 'Mano ON · 3s' : 'Mano OFF') : 'Trasera lista';
+      let activeKey = null;
 
-      if (handEnabled && latestLandmarks) {
-        const t = latestLandmarks[4], i = latestLandmarks[8];
-        const screenX = sbsEnabled ? (i.x * (w / 2)) - ipdShift : i.x * w;
-        const screenY = i.y * h;
-        domHitEl = checkHandDomHit(screenX, screenY);
-
-        const pinching = Math.hypot(t.x - i.x, t.y - i.y) < 0.075;
-        if (pinching && pinchCooldown <= 0) {
-          pinchHold += dt;
-          if (pinchHold >= 0.45) {
-            pinchEvent = true;
-            pinchHold = 0;
-            pinchCooldown = 0.7;
-            if (domHitEl) runAction(domHitEl.dataset.action);
+      if (handEnabled && latestLandmarks && holdCooldown <= 0) {
+        const target = findHoldTarget(latestLandmarks[8], w, h);
+        if (target) {
+          activeKey = target.key;
+          if (holdKey === target.key) holdTimer += dt;
+          else { holdKey = target.key; holdTimer = dt; }
+          const rem = Math.max(0, HOLD_SECONDS - holdTimer).toFixed(1);
+          statusText = `${target.label}: ${rem}s`;
+          if (holdTimer >= HOLD_SECONDS) {
+            holdTimer = 0;
+            holdKey = null;
+            holdCooldown = 0.8;
+            runAction(target.action, target.scanIdx);
           }
-          pill.textContent = domHitEl ? `Pellizco: ${domHitEl.textContent}` : 'Pellizco...';
         } else {
-          pinchHold = Math.max(0, pinchHold - dt * 2);
-          pill.textContent = domHitEl ? `Listo: ${domHitEl.textContent}` : `2 dedos · ${scans.length} scan`;
+          holdKey = null;
+          holdTimer = Math.max(0, holdTimer - dt * 2);
         }
       } else {
-        document.querySelectorAll('.hover-hand').forEach((el) => el.classList.remove('hover-hand'));
-        if (running) pill.textContent = handEnabled ? `Buscando · ${scans.length} scan` : `Mano OFF · ${scans.length} scan`;
+        holdKey = null;
+        holdTimer = Math.max(0, holdTimer - dt * 2);
+      }
+
+      for (const eye of eyes) {
+        eye.querySelector('[data-role="pill"]').textContent = statusText;
+        eye.querySelectorAll('.btn').forEach((btn) => {
+          btn.classList.toggle('hover-hand', activeKey === `btn:${btn.dataset.action}`);
+        });
       }
 
       if (sbsEnabled) {
         const half = Math.floor(w / 2);
-        drawEye(0, half, h, -ipdShift, pinchEvent, domHitEl);
-        drawEye(half, w - half, h, ipdShift, false, null);
+        drawEye(0, half, h, -ipdShift);
+        drawEye(half, w - half, h, ipdShift);
       } else {
-        drawEye(0, w, h, 0, pinchEvent, domHitEl);
+        drawEye(0, w, h, 0);
       }
     }
     requestAnimationFrame(loop);
