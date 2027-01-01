@@ -3,674 +3,236 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>VR Pueblo — Día, Noche y Brisa</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <title>AR Hand Tracking — Botones por Gestos</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <style>
     :root {
-      --cam-extra-left: 0px;
-      --cam-extra-right: 0px;
       --safe-top: calc(env(safe-area-inset-top, 0px) + 10px);
       --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
-      --safe-left: calc(env(safe-area-inset-left, 0px) + 12px + var(--cam-extra-left));
-      --safe-right: calc(env(safe-area-inset-right, 0px) + 12px + var(--cam-extra-right));
+      --safe-left: calc(env(safe-area-inset-left, 0px) + 12px);
+      --safe-right: calc(env(safe-area-inset-right, 0px) + 12px);
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
-      background-color: #161e2e; font-family: 'Inter', sans-serif; touch-action: none;
+      background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;
     }
-    #vr-canvas { display: block; width: 100%; height: 100%; }
-    #sbs-divider {
-      position: fixed; top: 0; bottom: 0; left: 50%; width: 2px;
-      transform: translateX(-50%); background: rgba(255,255,255,0.22);
-      pointer-events: none; display: none; z-index: 20;
+    #cam-video {
+      position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      transform: scaleX(-1); display: none;
     }
-    #hud-top {
+    #ar-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10;
+    }
+    #hud {
       position: fixed; top: var(--safe-top); left: var(--safe-left); right: var(--safe-right);
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      z-index: 30; pointer-events: none;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      z-index: 20; pointer-events: none;
     }
-    .glass-btn {
-      pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
-      padding: 8px 12px; border-radius: 12px; font-size: 12px; font-weight: 600;
-      color: #f8fafc; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255,255,255,0.16);
-      backdrop-filter: blur(8px); cursor: pointer;
+    .btn {
+      pointer-events: auto; border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(15,23,42,0.78); color: #f8fafc; border-radius: 12px;
+      padding: 9px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
-    .glass-btn.active { background: rgba(16, 185, 129, 0.85); color: #052e16; border-color: transparent; }
-    #options-panel {
-      position: fixed; top: calc(var(--safe-top) + 46px); right: var(--safe-right);
-      width: min(310px, calc(100vw - var(--safe-left) - var(--safe-right)));
-      max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 60px);
-      overflow-y: auto; padding: 14px; border-radius: 16px; z-index: 40;
-      background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(255,255,255,0.16);
-      color: #f8fafc; backdrop-filter: blur(12px); display: none;
+    .btn.primary { background: #0ea5e9; color: #04131c; border-color: transparent; }
+    #pill {
+      pointer-events: auto; background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 999px; padding: 6px 11px; font-size: 12px; color: #cbd5e1;
     }
-    #options-panel.open { display: block; }
-    #dpad {
-      position: fixed; bottom: var(--safe-bottom); left: var(--safe-left);
-      display: none; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px);
-      gap: 6px; z-index: 30;
-    }
-    #dpad.visible { display: grid; }
-    .dpad-btn {
-      border-radius: 12px; background: rgba(15, 23, 42, 0.68);
-      border: 1px solid rgba(255,255,255,0.18); color: #f8fafc;
-      font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center;
-    }
-    .dpad-btn:active { background: rgba(56, 189, 248, 0.65); }
-    #status-pill {
-      pointer-events: auto; padding: 6px 10px; border-radius: 999px; font-size: 11px;
-      background: rgba(15, 23, 42, 0.65); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.12);
+    #bottom-bar {
+      position: fixed; bottom: var(--safe-bottom); left: var(--safe-left); right: var(--safe-right);
+      display: flex; justify-content: center; gap: 8px; z-index: 20; pointer-events: none;
     }
   </style>
 </head>
 <body>
-  <canvas id="vr-canvas"></canvas>
-  <div id="sbs-divider"></div>
+  <video id="cam-video" playsinline muted></video>
+  <canvas id="ar-canvas"></canvas>
 
-  <div id="hud-top">
-    <div id="status-pill">Arrastre · 17:30</div>
-    <div class="flex items-center gap-2">
-      <button id="btn-fullscreen" class="glass-btn" type="button">Pantalla completa</button>
-      <button id="btn-options" class="glass-btn" type="button">Opciones</button>
+  <div id="hud">
+    <div id="pill">Listo para cámara</div>
+    <div style="display:flex;gap:8px;">
+      <button id="btn-full" class="btn" type="button">Pantalla completa</button>
+      <button id="btn-start" class="btn primary" type="button">Iniciar cámara</button>
+      <button id="btn-clear" class="btn" type="button">Limpiar</button>
     </div>
   </div>
 
-  <aside id="options-panel">
-    <div class="flex items-center justify-between mb-3">
-      <span class="text-sm font-semibold">Opciones</span>
-      <button id="btn-recenter" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600" type="button">Recentrar</button>
+  <div id="bottom-bar">
+    <div id="pill-hint" class="btn" style="pointer-events:none;font-size:12px;">
+      Pellizco (pulgar + índice) = colocar botón · Tocar botón = alternar
     </div>
-    <div class="space-y-3 text-xs">
-      <div class="flex items-center justify-between">
-        <span>VR SBS (Auto-caminata)</span>
-        <button id="toggle-sbs" class="px-3 py-1 rounded-lg bg-slate-700 font-semibold" type="button">OFF</button>
-      </div>
-      <div>
-        <div class="flex justify-between mb-1"><span>IPD (SBS)</span><span id="ipd-val">64 mm</span></div>
-        <input id="ipd-slider" type="range" min="54" max="74" value="64" class="w-full" />
-      </div>
-      <div class="flex items-center justify-between">
-        <span>Auto-caminata</span>
-        <button id="toggle-walk" class="px-3 py-1 rounded-lg bg-slate-700 font-semibold" type="button">OFF</button>
-      </div>
-      <div class="flex items-center justify-between">
-        <span>Botones táctiles</span>
-        <button id="toggle-dpad" class="px-3 py-1 rounded-lg bg-emerald-600 font-semibold" type="button">ON</button>
-      </div>
-      <div class="flex items-center justify-between">
-        <span>Giroscopio (Quaternion)</span>
-        <button id="toggle-gyro" class="px-3 py-1 rounded-lg bg-slate-700 font-semibold" type="button">OFF</button>
-      </div>
-      <div class="flex items-center justify-between">
-        <span>Margen cámara</span>
-        <select id="cam-inset-mode" class="bg-slate-800 border border-slate-600 rounded-lg px-2 py-1 text-xs">
-          <option value="auto" selected>Auto</option>
-          <option value="left">Izquierda</option>
-          <option value="right">Derecha</option>
-          <option value="off">Off</option>
-        </select>
-      </div>
-      <div>
-        <div class="flex justify-between mb-1"><span>Hora del día</span><span id="time-val">17:30</span></div>
-        <input id="time-slider" type="range" min="0" max="24" step="0.1" value="17.5" class="w-full" />
-      </div>
-      <div class="flex items-center justify-between">
-        <span>Ciclo automático</span>
-        <button id="toggle-cycle" class="px-3 py-1 rounded-lg bg-emerald-600 font-semibold" type="button">ON</button>
-      </div>
-      <div>
-        <div class="flex justify-between mb-1"><span>Viento</span><span id="wind-val">1.0</span></div>
-        <input id="wind-slider" type="range" min="0" max="3" step="0.1" value="1.0" class="w-full" />
-      </div>
-      <div>
-        <div class="flex justify-between mb-1"><span>Velocidad caminar</span><span id="speed-val">4.5 m/s</span></div>
-        <input id="speed-slider" type="range" min="1.5" max="10" step="0.5" value="4.5" class="w-full" />
-      </div>
-      <p id="gyro-diag" class="text-[11px] text-slate-400">Giroscopio en espera.</p>
-    </div>
-  </aside>
-
-  <div id="dpad" class="visible">
-    <div></div>
-    <button class="dpad-btn" data-dir="fwd" type="button">▲</button>
-    <div></div>
-    <button class="dpad-btn" data-dir="left" type="button">◄</button>
-    <div></div>
-    <button class="dpad-btn" data-dir="right" type="button">►</button>
-    <div></div>
-    <button class="dpad-btn" data-dir="back" type="button">▼</button>
-    <div></div>
   </div>
+
   <script>
-    const canvas = document.getElementById('vr-canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const video = document.getElementById('cam-video');
+    const canvas = document.getElementById('ar-canvas');
+    const ctx = canvas.getContext('2d');
+    const pill = document.getElementById('pill');
+    const btnStart = document.getElementById('btn-start');
+    const btnClear = document.getElementById('btn-clear');
 
-    const scene = new THREE.Scene();
-    const fog = new THREE.FogExp2(0x9cb3c9, 0.011);
-    scene.fog = fog;
-
-    const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 240);
-    camera.rotation.order = 'YXZ';
-
-    const player = new THREE.Group();
-    player.position.set(0, 1.75, 26);
-    scene.add(player);
-    player.add(camera);
-
-    // Iluminación y ciclo día/noche
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3f4d3b, 0.85);
-    scene.add(hemiLight);
-
-    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.4);
-    sunLight.position.set(35, 45, 20);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
-    const d = 55;
-    sunLight.shadow.camera.left = -d; sunLight.shadow.camera.right = d;
-    sunLight.shadow.camera.top = d; sunLight.shadow.camera.bottom = -d;
-    scene.add(sunLight);
-
-    const moonLight = new THREE.DirectionalLight(0x6b8cff, 0.25);
-    scene.add(moonLight);
-
-    // Suelo y calles
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, 180),
-      new THREE.MeshStandardMaterial({ color: 0x4f6d4a, roughness: 0.95 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
-
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
-    const roadNS = new THREE.Mesh(new THREE.PlaneGeometry(8, 120), roadMat);
-    roadNS.rotation.x = -Math.PI / 2; roadNS.position.y = 0.03; roadNS.receiveShadow = true;
-    scene.add(roadNS);
-    const roadEW = new THREE.Mesh(new THREE.PlaneGeometry(120, 8), roadMat);
-    roadEW.rotation.x = -Math.PI / 2; roadEW.position.y = 0.03; roadEW.receiveShadow = true;
-    scene.add(roadEW);
-
-    // Fuente central
-    const fountain = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.2, 4.6, 1.1, 16),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 })
-    );
-    fountain.position.y = 0.55; fountain.castShadow = true; fountain.receiveShadow = true;
-    scene.add(fountain);
-
-    // Casas con ventanas nocturnas y faroles automáticos
-    const windowMats = [];
-    const lampLights = [];
-    const lampBulbs = [];
-    const housePalette = [0xe2d5c1, 0xd8c3a5, 0xcbd5e1, 0xe7c6b0, 0xb8c4b0];
-
-    function addHouse(x, z, w, h, d, rotY, color) {
-      const g = new THREE.Group();
-      g.position.set(x, 0, z);
-      g.rotation.y = rotY;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
-      body.position.y = h / 2; body.castShadow = true; body.receiveShadow = true;
-      g.add(body);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.76, h * 0.65, 4), new THREE.MeshStandardMaterial({ color: 0x7c3f34, roughness: 0.85 }));
-      roof.position.y = h + h * 0.32; roof.rotation.y = Math.PI / 4; roof.castShadow = true;
-      g.add(roof);
-      const winMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0xffb347, emissiveIntensity: 0 });
-      windowMats.push(winMat);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(w * 0.28, h * 0.25, 0.14), winMat);
-      win.position.set(0, h * 0.55, d / 2 + 0.04);
-      g.add(win);
-      scene.add(g);
+    const btnFull = document.getElementById('btn-full');
+btnFull.addEventListener('click', async () => {
+  try {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
     }
+  } catch (_) {}
+});
+document.addEventListener('fullscreenchange', () => {
+  btnFull.textContent = document.fullscreenElement ? 'Salir full' : 'Pantalla completa';
+});
 
-    const spots = [
-      [-14,-14,7,5.5,7,0.4], [14,-14,8,6,7,-0.3], [-16,14,7,5,8,0.2], [15,15,7.5,5.5,7.5,-0.5],
-      [-30,-10,8,6,7,0], [30,-12,7,5,8,0], [-28,22,8,5.5,7,0.2], [29,24,7,6,7,-0.2],
-      [0,-30,9,7,8,0], [-12,-34,7,5,7,0.1], [14,-34,7,5.5,7,-0.1], [0,42,8,6,7,3.14]
-    ];
-    spots.forEach(([x,z,w,h,d,r], i) => addHouse(x,z,w,h,d,r, housePalette[i % housePalette.length]));
+    const procCanvas = document.createElement('canvas');
+    procCanvas.width = 320;
+    procCanvas.height = 240;
+    const procCtx = procCanvas.getContext('2d');
 
-    function addLamp(x, z, withLight) {
-      const g = new THREE.Group();
-      g.position.set(x, 0, z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 4.4, 8), new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.6 }));
-      pole.position.y = 2.2; pole.castShadow = true;
-      g.add(pole);
-      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffd28a });
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), bulbMat);
-      bulb.position.y = 4.45;
-      g.add(bulb);
-      lampBulbs.push(bulbMat);
-      if (withLight) {
-        const pt = new THREE.PointLight(0xffb85c, 0, 18, 1.6);
-        pt.position.set(x, 4.3, z);
-        scene.add(pt);
-        lampLights.push(pt);
-      }
-      scene.add(g);
+    const buttons = [];
+    let latestLandmarks = null;
+    let pinchHold = 0;
+    let pinchCooldown = 0;
+    let running = false;
+    let lastTime = performance.now();
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    window.addEventListener('resize', resize);
+    resize();
 
-    const lampCoords = [[-5,-5,true],[5,-5,true],[-5,5,true],[5,5,true],[-5,-20,false],[5,-20,false],[-5,20,false],[5,20,false],[-20,-5,false],[20,-5,false]];
-    lampCoords.forEach(([x,z,l]) => addLamp(x,z,l));
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.5
+    });
+    hands.onResults((res) => {
+      latestLandmarks = (res.multiHandLandmarks && res.multiHandLandmarks[0]) || null;
+    });
 
-    // Árboles con balanceo por viento
-    const trees = [];
-    for (let i = 0; i < 36; i++) {
-      const angle = (i / 36) * Math.PI * 2;
-      const rad = 38 + (i % 3) * 10;
-      const x = Math.cos(angle) * rad;
-      const z = Math.sin(angle) * rad;
-      if (Math.abs(x) < 5 || Math.abs(z) < 5) continue;
-      const tree = new THREE.Group();
-      tree.position.set(x, 0, z);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.38, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x5c4033 }));
-      trunk.position.y = 1.1;
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(1.9, 4.6, 7), new THREE.MeshStandardMaterial({ color: 0x2f5d3a, roughness: 0.9 }));
-      crown.position.y = 4.2; crown.castShadow = true;
-      tree.add(trunk, crown);
-      scene.add(tree);
-      trees.push({ mesh: tree, phase: i * 0.7 });
-    }
-
-    // Nubes y partículas de viento
-    const clouds = [];
-    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.95 });
-    for (let i = 0; i < 12; i++) {
-      const c = new THREE.Group();
-      const p1 = new THREE.Mesh(new THREE.DodecahedronGeometry(3.5, 0), cloudMat);
-      const p2 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.5, 0), cloudMat);
-      p2.position.set(3.2, -0.5, 0.5);
-      c.add(p1, p2);
-      c.position.set((Math.random() - 0.5) * 130, 22 + Math.random() * 12, (Math.random() - 0.5) * 130);
-      scene.add(c);
-      clouds.push(c);
-    }
-
-    const WIND_COUNT = 260;
-    const windPos = new Float32Array(WIND_COUNT * 3);
-    for (let i = 0; i < WIND_COUNT; i++) {
-      windPos[i * 3] = (Math.random() - 0.5) * 90;
-      windPos[i * 3 + 1] = 0.6 + Math.random() * 12;
-      windPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
-    }
-    const windGeo = new THREE.BufferGeometry();
-    windGeo.setAttribute('position', new THREE.BufferAttribute(windPos, 3));
-    const windMat = new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.22, transparent: true, opacity: 0.55 });
-    scene.add(new THREE.Points(windGeo, windMat));
-
-    // Estado y controles
-    let timeOfDay = 17.5;
-    let autoCycle = true;
-    let windStrength = 1.0;
-    let walkSpeed = 4.5;
-    let sbsEnabled = false;
-    let ipdMm = 64;
-    let autoWalk = false;
-    let dpadVisible = true;
-    let gyroEnabled = false;
-    let camInsetMode = 'auto';
-
-    // Giroscopio por quaternion con filtro anti-saltos
-    const qSensor = new THREE.Quaternion();
-    const qRefInv = new THREE.Quaternion();
-    const qTarget = new THREE.Quaternion();
-    const qCurrent = new THREE.Quaternion();
-    const qScreen = new THREE.Quaternion();
-    const qAlign = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-    const eulerTmp = new THREE.Euler();
-    const zAxis = new THREE.Vector3(0, 0, 1);
-    let hasGyroRef = false;
-    let lastGyroSample = null;
-    let lastGyroStatus = 'Giroscopio OFF';
-
-    function getScreenAngleRad() {
-      const angle = (screen.orientation && typeof screen.orientation.angle === 'number')
-        ? screen.orientation.angle
-        : (typeof window.orientation === 'number' ? window.orientation : 0);
-      return THREE.MathUtils.degToRad(angle || 0);
-    }
-
-    function angularDeltaDeg(a, b) {
-      let d = ((a - b + 540) % 360) - 180;
-      return Math.abs(d);
-    }
-
-    function onDeviceOrientation(e) {
-      if (!gyroEnabled) return;
-      if (e.alpha === null || e.beta === null || e.gamma === null || Number.isNaN(e.alpha)) return;
-
-      if (lastGyroSample) {
-        const dA = angularDeltaDeg(e.alpha, lastGyroSample.a);
-        const dB = Math.abs(e.beta - lastGyroSample.b);
-        const dG = Math.abs(e.gamma - lastGyroSample.g);
-        if (dA > 42 || dB > 38 || dG > 38) {
-          lastGyroStatus = 'Giro: SALTO descartado';
-          return;
-        }
-      }
-      lastGyroSample = { a: e.alpha, b: e.beta, g: e.gamma };
-
-      const alpha = THREE.MathUtils.degToRad(e.alpha);
-      const beta = THREE.MathUtils.degToRad(e.beta);
-      const gamma = THREE.MathUtils.degToRad(e.gamma);
-      eulerTmp.set(beta, alpha, -gamma, 'YXZ');
-      qSensor.setFromEuler(eulerTmp).multiply(qAlign);
-      qScreen.setFromAxisAngle(zAxis, -getScreenAngleRad());
-      qSensor.multiply(qScreen);
-
-      if (!hasGyroRef) {
-        qRefInv.copy(qSensor).invert();
-        hasGyroRef = true;
-      }
-      qTarget.copy(qRefInv).multiply(qSensor);
-      lastGyroStatus = 'Giro: Quaternion OK';
-    }
-
-    async function enableGyro() {
+    async function startCamera() {
       try {
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-          const res = await DeviceOrientationEvent.requestPermission();
-          if (res !== 'granted') {
-            document.getElementById('gyro-diag').textContent = 'Permiso denegado en iOS.';
-            return;
-          }
-        }
-        window.addEventListener('deviceorientation', onDeviceOrientation, true);
-        gyroEnabled = true;
-        hasGyroRef = false;
-        lastGyroSample = null;
-        document.getElementById('toggle-gyro').textContent = 'ON';
-        document.getElementById('toggle-gyro').className = 'px-3 py-1 rounded-lg bg-emerald-600 font-semibold';
-        document.getElementById('gyro-diag').textContent = 'Activo. Mira al frente y toca Recentrar.';
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        video.style.display = 'block';
+        running = true;
+        btnStart.textContent = 'Cámara activa';
+        pill.textContent = 'Buscando mano...';
       } catch (err) {
-        document.getElementById('gyro-diag').textContent = 'Error de sensores en este contexto.';
+        pill.textContent = 'Sin permiso de cámara (usa clic/toque)';
       }
     }
 
-    function disableGyro() {
-      window.removeEventListener('deviceorientation', onDeviceOrientation, true);
-      gyroEnabled = false;
-      hasGyroRef = false;
-      lastGyroSample = null;
-      document.getElementById('toggle-gyro').textContent = 'OFF';
-      document.getElementById('toggle-gyro').className = 'px-3 py-1 rounded-lg bg-slate-700 font-semibold';
-      lastGyroStatus = 'Giroscopio OFF';
-    }
+    btnStart.addEventListener('click', startCamera);
+    btnClear.addEventListener('click', () => { buttons.length = 0; });
 
-    // Arrastre manual cuando giroscopio está apagado
-    let isDragging = false, prevX = 0, prevY = 0;
-    let yaw = 0, pitch = 0;
     canvas.addEventListener('pointerdown', (e) => {
-      if (gyroEnabled) return;
-      isDragging = true; prevX = e.clientX; prevY = e.clientY;
-    });
-    window.addEventListener('pointermove', (e) => {
-      if (!isDragging || gyroEnabled) return;
-      yaw -= (e.clientX - prevX) * 0.0045;
-      pitch = THREE.MathUtils.clamp(pitch - (e.clientY - prevY) * 0.0045, -1.25, 1.25);
-      prevX = e.clientX; prevY = e.clientY;
-    });
-    window.addEventListener('pointerup', () => { isDragging = false; });
-
-    // Movimiento teclado + D-pad
-    const moveState = { fwd: false, back: false, left: false, right: false };
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') moveState.fwd = true;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') moveState.back = true;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') moveState.left = true;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') moveState.right = true;
-    });
-    window.addEventListener('keyup', (e) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') moveState.fwd = false;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') moveState.back = false;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') moveState.left = false;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') moveState.right = false;
-    });
-    document.querySelectorAll('.dpad-btn').forEach((btn) => {
-      const dir = btn.dataset.dir;
-      const setDir = (v) => (e) => { e.preventDefault(); moveState[dir] = v; };
-      btn.addEventListener('pointerdown', setDir(true));
-      btn.addEventListener('pointerup', setDir(false));
-      btn.addEventListener('pointercancel', setDir(false));
-      btn.addEventListener('pointerleave', setDir(false));
+      const x = e.clientX, y = e.clientY;
+      const hit = buttons.find((b) => Math.hypot(b.x - x, b.y - y) < 44);
+      if (hit) hit.active = !hit.active;
+      else buttons.push({ x, y, active: false, label: `BTN ${buttons.length + 1}` });
     });
 
-    // Safe-area para cámara frontal en paisaje
-    function applyCameraSafeArea() {
-      const isLandscape = window.innerWidth > window.innerHeight;
-      const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-      let side = camInsetMode;
-      if (side === 'auto') {
-        side = isLandscape ? (angle === 270 || angle === -90 ? 'right' : 'left') : 'off';
+    let sending = false;
+    async function pumpHands() {
+      if (running && !sending && video.readyState >= 2) {
+        sending = true;
+        procCtx.drawImage(video, 0, 0, procCanvas.width, procCanvas.height);
+        try { await hands.send({ image: procCanvas }); } catch (_) {}
+        sending = false;
       }
-      const extra = isLandscape ? 34 : 0;
-      document.documentElement.style.setProperty('--cam-extra-left', side === 'left' ? `${extra}px` : '0px');
-      document.documentElement.style.setProperty('--cam-extra-right', side === 'right' ? `${extra}px` : '0px');
     }
 
-    // Botón pantalla completa
-    const btnFull = document.getElementById('btn-fullscreen');
-    async function toggleFullscreen() {
-      try {
-        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-          const el = document.documentElement;
-          if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
-          else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-        } else {
-          if (document.exitFullscreen) await document.exitFullscreen();
-          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        }
-      } catch (_) {}
-    }
-    btnFull.addEventListener('click', toggleFullscreen);
-    function syncFullscreenLabel() {
-      const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      btnFull.textContent = active ? 'Salir full' : 'Pantalla completa';
-      btnFull.classList.toggle('active', active);
-      applyCameraSafeArea();
-    }
-    document.addEventListener('fullscreenchange', syncFullscreenLabel);
-    document.addEventListener('webkitfullscreenchange', syncFullscreenLabel);
-
-    // UI Opciones
-    const panel = document.getElementById('options-panel');
-    document.getElementById('btn-options').addEventListener('click', () => panel.classList.toggle('open'));
-    document.getElementById('btn-recenter').addEventListener('click', () => {
-      hasGyroRef = false;
-      lastGyroSample = null;
-      yaw = 0; pitch = 0;
-    });
-
-    const btnSbs = document.getElementById('toggle-sbs');
-    const btnWalk = document.getElementById('toggle-walk');
-    const divider = document.getElementById('sbs-divider');
-
-    function updateWalkUI() {
-      btnWalk.textContent = autoWalk ? 'ON' : 'OFF';
-      btnWalk.className = autoWalk ? 'px-3 py-1 rounded-lg bg-emerald-600 font-semibold' : 'px-3 py-1 rounded-lg bg-slate-700 font-semibold';
-    }
-    btnSbs.addEventListener('click', () => {
-      sbsEnabled = !sbsEnabled;
-      btnSbs.textContent = sbsEnabled ? 'ON' : 'OFF';
-      btnSbs.className = sbsEnabled ? 'px-3 py-1 rounded-lg bg-emerald-600 font-semibold' : 'px-3 py-1 rounded-lg bg-slate-700 font-semibold';
-      divider.style.display = sbsEnabled ? 'block' : 'none';
-      if (sbsEnabled) autoWalk = true;
-      updateWalkUI();
-    });
-    btnWalk.addEventListener('click', () => { autoWalk = !autoWalk; updateWalkUI(); });
-
-    const btnDpad = document.getElementById('toggle-dpad');
-    const dpad = document.getElementById('dpad');
-    btnDpad.addEventListener('click', () => {
-      dpadVisible = !dpadVisible;
-      dpad.classList.toggle('visible', dpadVisible);
-      btnDpad.textContent = dpadVisible ? 'ON' : 'OFF';
-      btnDpad.className = dpadVisible ? 'px-3 py-1 rounded-lg bg-emerald-600 font-semibold' : 'px-3 py-1 rounded-lg bg-slate-700 font-semibold';
-    });
-
-    document.getElementById('toggle-gyro').addEventListener('click', () => gyroEnabled ? disableGyro() : enableGyro());
-    document.getElementById('cam-inset-mode').addEventListener('change', (e) => { camInsetMode = e.target.value; applyCameraSafeArea(); });
-
-    const timeSlider = document.getElementById('time-slider');
-    timeSlider.addEventListener('input', (e) => { timeOfDay = parseFloat(e.target.value); });
-    const btnCycle = document.getElementById('toggle-cycle');
-    btnCycle.addEventListener('click', () => {
-      autoCycle = !autoCycle;
-      btnCycle.textContent = autoCycle ? 'ON' : 'OFF';
-      btnCycle.className = autoCycle ? 'px-3 py-1 rounded-lg bg-emerald-600 font-semibold' : 'px-3 py-1 rounded-lg bg-slate-700 font-semibold';
-    });
-
-    document.getElementById('ipd-slider').addEventListener('input', (e) => {
-      ipdMm = parseFloat(e.target.value);
-      document.getElementById('ipd-val').textContent = `${ipdMm} mm`;
-    });
-    document.getElementById('wind-slider').addEventListener('input', (e) => {
-      windStrength = parseFloat(e.target.value);
-      document.getElementById('wind-val').textContent = windStrength.toFixed(1);
-    });
-    document.getElementById('speed-slider').addEventListener('input', (e) => {
-      walkSpeed = parseFloat(e.target.value);
-      document.getElementById('speed-val').textContent = `${walkSpeed.toFixed(1)} m/s`;
-    });
-
-    function formatHour(h) {
-      const hh = Math.floor(h) % 24;
-      const mm = Math.floor((h - Math.floor(h)) * 60);
-      return `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
-    }
-
-    function updateLighting(h) {
-      const sunAngle = ((h - 6) / 24) * Math.PI * 2;
-      const sunY = Math.sin(sunAngle);
-      sunLight.position.set(Math.cos(sunAngle) * 65, Math.max(-15, sunY * 65), 22);
-      moonLight.position.set(-sunLight.position.x, Math.max(10, -sunY * 50), -18);
-
-      const dayFactor = THREE.MathUtils.clamp((sunY + 0.15) / 0.65, 0, 1);
-      const nightFactor = 1 - dayFactor;
-
-      sunLight.intensity = dayFactor * 1.45;
-      moonLight.intensity = nightFactor * 0.35;
-      hemiLight.intensity = 0.25 + dayFactor * 0.72;
-
-      const skyDay = new THREE.Color(0x9bc4e2);
-      const skySunset = new THREE.Color(0xe39b74);
-      const skyNight = new THREE.Color(0x0d1629);
-      const skyColor = skyNight.clone().lerp(skySunset, Math.sin(dayFactor * Math.PI)).lerp(skyDay, Math.pow(dayFactor, 1.4));
-      scene.background = skyColor;
-      fog.color.copy(skyColor);
-      fog.density = 0.008 + nightFactor * 0.022;
-
-      const lampLevel = THREE.MathUtils.clamp((nightFactor - 0.35) / 0.5, 0, 1);
-      lampLights.forEach((l) => { l.intensity = lampLevel * 2.8; });
-      lampBulbs.forEach((b) => { b.color.setHex(lampLevel > 0.2 ? 0xffe09e : 0x94a3b8); });
-      windowMats.forEach((m) => { m.emissiveIntensity = lampLevel * 1.4; });
-    }
-
-    window.addEventListener('resize', () => {
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      applyCameraSafeArea();
-    });
-    applyCameraSafeArea();
-
-    const forwardVec = new THREE.Vector3();
-    const rightVec = new THREE.Vector3();
-    let prevTime = performance.now();
-
-    function animate(now) {
-      requestAnimationFrame(animate);
-      const dt = Math.min((now - prevTime) / 1000, 0.05);
-      prevTime = now;
-
-      if (autoCycle) {
-        timeOfDay = (timeOfDay + dt * 0.25) % 24;
-        timeSlider.value = timeOfDay.toFixed(2);
-      }
-      const hourStr = formatHour(timeOfDay);
-      document.getElementById('time-val').textContent = hourStr;
-      updateLighting(timeOfDay);
-
-      // Rotación estable
-      if (gyroEnabled && hasGyroRef) {
-        qCurrent.slerp(qTarget, 1 - Math.exp(-dt * 12));
-        camera.quaternion.copy(qCurrent);
-      } else {
-        camera.rotation.set(pitch, yaw, 0, 'YXZ');
-      }
-
-      // Movimiento
-      camera.getWorldDirection(forwardVec);
-      forwardVec.y = 0;
-      if (forwardVec.lengthSq() > 0.0001) forwardVec.normalize();
-      rightVec.crossVectors(forwardVec, camera.up).normalize();
-
-      let moveZ = autoWalk ? 1 : 0;
-      if (moveState.fwd) moveZ += 1;
-      if (moveState.back) moveZ -= 1;
-      let moveX = (moveState.right ? 1 : 0) - (moveState.left ? 1 : 0);
-
-      if (moveX !== 0 || moveZ !== 0) {
-        const dir = new THREE.Vector3().addScaledVector(forwardVec, moveZ).addScaledVector(rightVec, moveX).normalize();
-        player.position.addScaledVector(dir, walkSpeed * dt);
-        player.position.x = THREE.MathUtils.clamp(player.position.x, -58, 58);
-        player.position.z = THREE.MathUtils.clamp(player.position.z, -58, 58);
-      }
-
-      // Viento y nubes
-      const windSpeed = 3.2 * windStrength;
-      clouds.forEach((c) => {
-        c.position.x += windSpeed * 0.45 * dt;
-        if (c.position.x > 75) c.position.x = -75;
-      });
-      trees.forEach(({ mesh, phase }) => {
-        mesh.rotation.z = Math.sin(now * 0.0018 * Math.max(0.2, windStrength) + phase) * 0.04 * windStrength;
-      });
-      const attr = windGeo.attributes.position;
-      for (let i = 0; i < WIND_COUNT; i++) {
-        let x = attr.getX(i) + windSpeed * 2.4 * dt;
-        let y = attr.getY(i) + Math.sin(now * 0.002 + i) * 0.25 * dt;
-        if (x > 45) x = -45;
-        attr.setXYZ(i, x, y, attr.getZ(i));
-      }
-      attr.needsUpdate = true;
-
-      document.getElementById('status-pill').textContent = `${gyroEnabled ? lastGyroStatus : 'Arrastre'} · ${hourStr}`;
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
 
       const w = window.innerWidth, h = window.innerHeight;
-      renderer.setScissorTest(true);
-      if (sbsEnabled) {
-        const halfW = Math.floor(w / 2);
-        const eyeOffset = (ipdMm / 1000) * 1.4;
-        camera.aspect = halfW / h;
-        camera.updateProjectionMatrix();
+      ctx.clearRect(0, 0, w, h);
 
-        camera.position.x = -eyeOffset;
-        renderer.setViewport(0, 0, halfW, h);
-        renderer.setScissor(0, 0, halfW, h);
-        renderer.render(scene, camera);
-
-        camera.position.x = eyeOffset;
-        renderer.setViewport(halfW, 0, w - halfW, h);
-        renderer.setScissor(halfW, 0, w - halfW, h);
-        renderer.render(scene, camera);
-        camera.position.x = 0;
+      if (!running) {
+        ctx.fillStyle = '#0b1120';
+        ctx.fillRect(0, 0, w, h);
       } else {
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setViewport(0, 0, w, h);
-        renderer.setScissor(0, 0, w, h);
-        renderer.render(scene, camera);
+        pumpHands();
       }
-      renderer.setScissorTest(false);
+
+      // Dibujar botones anclados en pantalla
+      for (const b of buttons) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 34, 0, Math.PI * 2);
+        ctx.fillStyle = b.active ? 'rgba(16,185,129,0.75)' : 'rgba(14,165,233,0.45)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#f8fafc';
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = '600 12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.active ? 'ON' : b.label, b.x, b.y);
+      }
+
+      if (pinchCooldown > 0) pinchCooldown -= dt;
+
+      if (latestLandmarks) {
+        const thumb = latestLandmarks[4];
+        const index = latestLandmarks[8];
+        const tx = (1 - thumb.x) * w, ty = thumb.y * h;
+        const ix = (1 - index.x) * w, iy = index.y * h;
+        const dist = Math.hypot(tx - ix, ty - iy);
+
+        for (const lm of latestLandmarks) {
+          ctx.beginPath();
+          ctx.arc((1 - lm.x) * w, lm.y * h, 4, 0, Math.PI * 2);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fill();
+        }
+
+        const pinching = dist < Math.min(w, h) * 0.065;
+        if (pinching && pinchCooldown <= 0) {
+          pinchHold += dt;
+          ctx.beginPath();
+          ctx.arc(ix, iy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(pinchHold / 0.45, 1));
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          if (pinchHold >= 0.45) {
+            const hit = buttons.find((b) => Math.hypot(b.x - ix, b.y - iy) < 46);
+            if (hit) hit.active = !hit.active;
+            else buttons.push({ x: ix, y: iy, active: false, label: `BTN ${buttons.length + 1}` });
+            pinchHold = 0;
+            pinchCooldown = 0.6;
+          }
+          pill.textContent = 'Pellizco detectado...';
+        } else {
+          pinchHold = Math.max(0, pinchHold - dt * 2);
+          pill.textContent = `Mano OK · Botones: ${buttons.length}`;
+        }
+      } else if (running) {
+        pill.textContent = 'Buscando mano...';
+      }
     }
-    requestAnimationFrame(animate);
+    requestAnimationFrame(loop);
   </script>
 </body>
 </html>
